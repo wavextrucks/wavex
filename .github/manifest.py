@@ -1,0 +1,14 @@
+# src/*/*.ino icindeki FW_VER ve "GUNCELLEME NOTU" satirindan fw/manifest.json uretir.
+import re, json, os
+m = {}
+for d in ['panel', 'kumanda']:
+    p = f'src/{d}/{d}.ino'
+    if not os.path.exists(p):
+        continue
+    s = open(p, encoding='utf-8', errors='ignore').read()
+    v = int(re.search(r'const\s+int\s+FW_VER\s*=\s*(\d+)', s).group(1))
+    n = re.search(r'//\s*GUNCELLEME NOTU:\s*(.*)', s)
+    m[d] = {'ver': v, 'file': f'fw/{d}.bin', 'note': n.group(1).strip() if n else ''}
+os.makedirs('fw', exist_ok=True)
+json.dump(m, open('fw/manifest.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+print(m)
