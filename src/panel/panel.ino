@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Sustur alarm bittikten sonra da calisir, alarm numarasi hafizada
+// GUNCELLEME NOTU: Yanlis alarm duzeltmesi (donanim zamanlamali isin), nobet gucu hizaya gore
+// WAVEX Panel v6 = v5 + isin darbeleri donanimla (RMT) uretilir, alici donanim zamanlayicisiyla okunur.
+//   Telefon baglanirken / panel mesgulken olusan yanlis alarmlar icin. Eksik olcum penceresi karar vermez.
+//   Nobet gucu: hizalamada olculen en zayif TAM kademeden bir ust kademe (eskiden hep tam guc K1).
+//   Alarm olayina o anki alim yuzdesi (p) ve nobet kademesi (k) yazilir (teshis icin).
 // WAVEX Panel v5 = v4 + susturma alarm bittikten sonra da calisir (sustur komutu kumandaya da iletilir),
 //   alarm numarasi hafizada tutulur (yeniden baslayinca sifirlanmaz).
 // (v4 aciklamasi:) WAVEX Panel v4 = v3 + ortak susturma + daha dogru hizalama olcumu
@@ -59,8 +63,9 @@
 #define PWM_BITS 10
 
 #if ESP_ARDUINO_VERSION_MAJOR < 3
-#define TX_CH 0
+#error "Panel v6: ESP32 Arduino 3.x gerekir (RMT ve zamanlayici)"
 #endif
+#include "soc/gpio_reg.h"
 
 // ---- Telsiz (ESP-NOW) ----
 #define MAGIC 0x57415658UL            // "WAVX"
@@ -94,6 +99,8 @@ const unsigned long LVL_WIN_MS = 300;   // hizalama: kademe basina olcum suresi
 const unsigned long LVL_SKIP_MS = 80;   // kademe degisince alicinin oturma suresi
 const int FULL_MIN = 45;                // TAM esigi (tam alim ~%54)
 const unsigned long WIN_MS = 100;       // nobet: olcum penceresi
+const unsigned long SAMPLE_US = 73;     // alici okuma araligi (donanim zamanlayici)
+const uint32_t MIN_WIN_SAMPLES = 700;   // 100 ms'de beklenen ~1370; daha azsa pencere gecersiz
 const int OK_MIN = 25;                  // nobet: bu ve ustu isin VAR
 const int CUT_MAX = 10;                 // nobet: bu ve alti isin KESIK
 const int CUT_WINDOWS = 2;              // arka arkaya kesik pencere -> alarm (200 ms)
@@ -119,10 +126,26 @@ int lvlResult[NUM_LEVELS];
 int lvlIdx = 0;                    // hizalama: su anki kademe
 unsigned long lvlStart = 0;
 
-bool carrierOn = false;
-int curDuty = 512;
-unsigned long burstEdge = 0;
-unsigned long winStart = 0, samples = 0, lowSamples = 0;
+int curDuty = 0;
+int guardLvl = 0;                  // nobet kademesi (0 = K1)
+unsigned long winStart = 0;
+bool lvlSkipped = false;
+unsigned long badWindows = 0;       // gecersiz (eksik) pencere sayaci
+// Alici: donanim zamanlayici ile sayilir
+volatile uint32_t isrSamples = 0, isrLow = 0;
+portMUX_TYPE sampMux = portMUX_INITIALIZER_UNLOCKED;
+hw_timer_t *sampTimer = nullptr;
+void IRAM_ATTR onSample() {
+  portENTER_CRITICAL_ISR(&sampMux);
+  isrSamples++;
+  if (!(REG_READ(GPIO_IN_REG) & (1UL << RX_PIN))) isrLow++;
+  portEXIT_CRITICAL_ISR(&sampMux);
+}
+void takeSamples(uint32_t &n, uint32_t &lo) {
+  portENTER_CRITICAL(&sampMux);
+  n = isrSamples; lo = isrLow; isrSamples = 0; isrLow = 0;
+  portEXIT_CRITICAL(&sampMux);
+}
 unsigned long lastStatus = 0, lastReport = 0, lastBle = 0;
 
 uint16_t lastCmdId = 0;
@@ -154,7 +177,7 @@ BLECharacteristic *chSt = nullptr, *chEv = nullptr;
 
 // ---- Olay kaydi ----
 const int EV_MAX = 20;
-struct Ev { uint8_t t; unsigned long at; };
+struct Ev { uint8_t t; unsigned long at; uint8_t p; uint8_t k; };
 Ev evs[EV_MAX];
 int evCount = 0;                   // kayitli olay (en fazla EV_MAX)
 uint8_t evCounter = 0;             // her yeni olayda artar (uygulama yeniden okur)
@@ -165,6 +188,8 @@ void addEvent(uint8_t t) {
   for (int i = EV_MAX - 1; i > 0; i--) evs[i] = evs[i - 1];
   evs[0].t = t;
   evs[0].at = millis();
+  evs[0].p = (uint8_t)lastPct;
+  evs[0].k = (uint8_t)(guardLvl + 1);
   if (evCount < EV_MAX) evCount++;
   evCounter++;
 }
@@ -178,6 +203,7 @@ String eventsJson() {
     s += EV_NAME[evs[i].t];
     s += "\",\"age\":";
     s += String((now - evs[i].at) / 1000);
+    if (evs[i].t == E_ALARM) { s += ",\"p\":"; s += evs[i].p; s += ",\"k\":"; s += evs[i].k; }
     s += "}";
   }
   s += "]";
@@ -318,7 +344,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 5;
+const int FW_VER = 6;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -490,28 +516,21 @@ void handleOta() {
 // ================= OTA SONU =================
 
 // ---- Isin ----
-void carrierDuty(int duty) {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcWrite(TX_PIN, duty);
-#else
-  ledcWrite(TX_CH, duty);
-#endif
+// Isin darbeleri: RMT donanimi 500 us acik / 500 us kapali 38 kHz paketleri kendi kendine tekrarlar.
+// Ana dongu ne kadar mesgul olursa olsun (Bluetooth, hafiza yazma) darbe zamanlamasi bozulmaz.
+rmt_data_t burstSym[1];
+rmt_data_t offSym[1];
+void carrierDuty(int duty) {   // 10 bit (0-1023); 0 = isik kapali
+  curDuty = duty;
+  if (duty <= 0) { rmtWriteLooping(TX_PIN, offSym, 1); return; }
+  rmtSetCarrier(TX_PIN, true, false, CARRIER_HZ, duty / 1024.0f);
+  rmtWriteLooping(TX_PIN, burstSym, 1);
 }
 
 int readSunMv() {
   long sum = 0;
   for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(SUN_PIN);
   return (int)(sum / 16);
-}
-
-void handleCarrier() {
-  unsigned long nowUs = micros();
-  unsigned long limit = carrierOn ? BURST_US : GAP_US;
-  if (nowUs - burstEdge >= limit) {
-    burstEdge = nowUs;
-    carrierOn = !carrierOn;
-    carrierDuty(carrierOn ? curDuty : 0);
-  }
 }
 
 void startAlarm() {
@@ -522,39 +541,40 @@ void startAlarm() {
   alarmSilenced = false;
   alarmEndAt = millis() + ALARM_HOLD_MS;
   addEvent(E_ALARM);
-  Serial.printf(">>> ALARM #%u: isin kesildi\n", alarmId);
+  Serial.printf(">>> ALARM #%u: isin kesildi (alim %%%d, nobet K%d)\n", alarmId, lastPct, guardLvl + 1);
   sendStatus();
   bleUpdate(true);
 }
 
 void setDuty(int d) {
-  curDuty = d;
-  if (carrierOn) carrierDuty(curDuty);
+  if (d != curDuty) carrierDuty(d);
 }
 
 void startAlignRound() {
   lvlIdx = 0;
   lvlStart = millis();
-  samples = 0;
-  lowSamples = 0;
+  lvlSkipped = false;
   setDuty(LEVEL_DUTY[0]);
 }
 
 // Koruma kapali: 5 kademe sirayla olculur
 void handleAlign() {
   unsigned long el = millis() - lvlStart;
-  if (el >= LVL_SKIP_MS) {
-    samples++;
-    if (digitalRead(RX_PIN) == LOW) lowSamples++;
+  uint32_t n, lo;
+  if (!lvlSkipped) {
+    if (el < LVL_SKIP_MS) return;
+    takeSamples(n, lo);          // oturma suresindeki okumalari at
+    lvlSkipped = true;
+    return;
   }
   if (el < LVL_WIN_MS) return;
 
-  lvlResult[lvlIdx] = samples ? (int)((lowSamples * 100UL) / samples) : 0;
-  samples = 0;
-  lowSamples = 0;
+  takeSamples(n, lo);
+  lvlResult[lvlIdx] = n ? (int)((lo * 100UL) / n) : 0;
   lvlIdx++;
   if (lvlIdx < NUM_LEVELS) {
     lvlStart = millis();
+    lvlSkipped = false;
     setDuty(LEVEL_DUTY[lvlIdx]);
     return;
   }
@@ -575,14 +595,18 @@ void handleAlign() {
 
 // Koruma acik: tam guc, kesilme izleme
 void handleGuard() {
-  samples++;
-  if (digitalRead(RX_PIN) == LOW) lowSamples++;
-
   if (millis() - winStart < WIN_MS) return;
+  unsigned long span = millis() - winStart;
   winStart = millis();
-  int pct = samples ? (int)((lowSamples * 100UL) / samples) : 0;
-  samples = 0;
-  lowSamples = 0;
+  uint32_t n, lo;
+  takeSamples(n, lo);
+  // Pencere eksik olculduyse (panel mesgul kaldi, sure uzadi) karar verme
+  uint32_t expect = (uint32_t)(span * 1000UL / SAMPLE_US);
+  if (n < MIN_WIN_SAMPLES || span > 2 * WIN_MS || n < expect / 2) {
+    badWindows++;
+    return;
+  }
+  int pct = (int)((lo * 100UL) / n);
   lastPct = pct;
 
   bool wasOk = beamOk;
@@ -622,14 +646,16 @@ uint8_t applyCommand(uint8_t target, const char* from) {
       armed = true;
       armedAt = millis();
       cutCount = 0;
-      setDuty(LEVEL_DUTY[0]);   // nobet tam guc
+      // Nobet gucu: en zayif TAM kademeden bir ust kademe (hiza 5 -> K4, hiza 4 -> K3 ... hiza 1-2 -> K1)
+      guardLvl = hiza >= 2 ? hiza - 2 : 0;
+      setDuty(LEVEL_DUTY[guardLvl]);
+      delay(LVL_SKIP_MS);
+      { uint32_t n, lo; takeSamples(n, lo); }
       winStart = millis();
-      samples = 0;
-      lowSamples = 0;
       beamOk = true;
       result = (hiza >= 3) ? 1 : 3;
       addEvent(E_ARM);
-      Serial.printf("KORUMA ACIK (%s)%s\n", from, result == 3 ? " - HIZA ZAYIF" : "");
+      Serial.printf("KORUMA ACIK (%s)%s, nobet kademesi K%d\n", from, result == 3 ? " - HIZA ZAYIF" : "", guardLvl + 1);
     } else {
       result = 2;
       addEvent(E_REFUSE);
@@ -736,13 +762,19 @@ void setup() {
   digitalWrite(LED_PIN, LOW);
   analogSetPinAttenuation(SUN_PIN, ADC_11db);
 
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcAttach(TX_PIN, CARRIER_HZ, PWM_BITS);
-#else
-  ledcSetup(TX_CH, CARRIER_HZ, PWM_BITS);
-  ledcAttachPin(TX_PIN, TX_CH);
-#endif
+  // Verici: RMT, 1 us cozunurluk. Bir paket = 500 us 38 kHz + 500 us bos
+  burstSym[0].level0 = 1; burstSym[0].duration0 = BURST_US;
+  burstSym[0].level1 = 0; burstSym[0].duration1 = GAP_US;
+  offSym[0].level0 = 0; offSym[0].duration0 = BURST_US;
+  offSym[0].level1 = 0; offSym[0].duration1 = GAP_US;
+  if (!rmtInit(TX_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 1000000)) Serial.println("HATA: RMT baslatilamadi");
+  rmtSetEOT(TX_PIN, LOW);
   carrierDuty(0);
+
+  // Alici: donanim zamanlayici her 73 us'de bir okur
+  sampTimer = timerBegin(1000000);
+  timerAttachInterrupt(sampTimer, &onSample);
+  timerAlarm(sampTimer, SAMPLE_US, true, 0);
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -768,7 +800,6 @@ void setup() {
   Serial.println();
   Serial.printf("WAVEX Panel v%d basladi.\n", FW_VER);
   Serial.println("Bluetooth adi: WAVEX-Panel");
-  burstEdge = micros();
   winStart = millis();
   startAlignRound();
 
@@ -776,7 +807,11 @@ void setup() {
   if (prefs.getBool("armed", false)) {
     armed = true;
     armedAt = millis();
+    guardLvl = 0;
     setDuty(LEVEL_DUTY[0]);
+    delay(LVL_SKIP_MS);
+    { uint32_t n, lo; takeSamples(n, lo); }
+    winStart = millis();
     hiza = 1;
     beamOk = true;
     cutCount = 0;
@@ -786,7 +821,6 @@ void setup() {
 }
 
 void loop() {
-  handleCarrier();
   if (armed) handleGuard();
   else handleAlign();
   handleCommand();
@@ -799,8 +833,8 @@ void loop() {
 
   if (millis() - lastReport >= REPORT_MS) {
     lastReport = millis();
-    Serial.printf("Durum: koruma %s | isin %s | hiza %d/5 (K1-K5: %d %d %d %d %d) | alarm %s | kumanda %s | telefon %s | gunes %d mV\n",
-                  armed ? "ACIK" : "KAPALI", beamOk ? "VAR" : "YOK", hiza,
+    Serial.printf("Durum: koruma %s (K%d, alim %%%d, gecersiz pencere %lu) | isin %s | hiza %d/5 (K1-K5: %d %d %d %d %d) | alarm %s | kumanda %s | telefon %s | gunes %d mV\n",
+                  armed ? "ACIK" : "KAPALI", guardLvl + 1, lastPct, badWindows, beamOk ? "VAR" : "YOK", hiza,
                   lvlResult[0], lvlResult[1], lvlResult[2], lvlResult[3], lvlResult[4],
                   alarmActive ? "VAR" : "yok", kLink ? "bagli" : "yok", bleConnected ? "bagli" : "yok", readSunMv());
   }
