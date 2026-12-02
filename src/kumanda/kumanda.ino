@@ -1,5 +1,7 @@
-// GUNCELLEME NOTU: Hiza cubuklari, kopma nedeni, telefondan guncelleme
-// WAVEX Kumanda v18 = v17 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth). WAVEX Panel v3 ile birlikte.
+// GUNCELLEME NOTU: Ortak susturma
+// WAVEX Kumanda v19 = v18 + ortak susturma: kumandada susturunca panel ve telefon da susar,
+//   telefondan susturulunca kumanda da susar (WAVEX Panel v4 ile).
+// (v18 aciklamasi:) WAVEX Kumanda v18 = v17 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth). WAVEX Panel v3 ile birlikte.
 //   Bluetooth adi: WAVEX-Kumanda. Bu surum USB ile BIR KERE yuklenir; sonraki surumler telefondan.
 //   Arduino IDE: Araclar > Partition Scheme > "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"
 // (v17 aciklamasi:)
@@ -232,7 +234,7 @@ const uint8_t CHANNEL = 1;
 const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 const char* SECRET = "wavex-k1";      // panel ile ayni olmali
 
-enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4 };
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5 };
 
 struct __attribute__((packed)) Msg {
   uint32_t magic;
@@ -445,12 +447,19 @@ void handleRadio() {
     panelBeamOk = (f & 1);
     panelHiza = (f >> 2) & 7;
     bool panelAlarm = (f & 2);
+    bool panelSilenced = (f & 32);
     if (wasArmed != panelArmed) {
       Serial.printf("Panel koruma: %s\n", panelArmed ? "ACIK" : "KAPALI");
       wake();
     }
 
-    if (panelAlarm && aid != silencedId && aid != alarmingId) {
+    if (alarming && alarmKind == 0 && panelAlarm && panelSilenced && aid == alarmingId) {
+      alarming = false;            // baska yerden (telefon) susturuldu
+      silencedId = aid;
+      Serial.printf("Alarm #%u baska yerden susturuldu\n", aid);
+      showMsg("ALARM", "SUSTURULDU");
+    }
+    if (panelAlarm && !panelSilenced && aid != silencedId && aid != alarmingId) {
       alarming = true;
       alarmKind = 0;
       alarmingId = aid;
@@ -509,6 +518,20 @@ void handleCmd() {
   }
 }
 
+void sendSilence(uint16_t id) {
+  Msg m;
+  m.magic = MAGIC;
+  m.type = T_SILENCE;
+  m.a = 0;
+  m.b = 0;
+  m.id = id;
+  m.sig = sigOf(m.type, m.a, m.b, m.id);
+  for (int i = 0; i < 3; i++) {       // onay beklemeden 3 kez yollanir; panel ayni id'yi bir kez isler
+    esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
+    delay(20);
+  }
+}
+
 void handleButton() {
   int raw = (digitalRead(BTN_S) == LOW) ? HIGH : LOW;
   if (raw != rawLast) {
@@ -527,7 +550,10 @@ void handleButton() {
         alarming = false;
         silencedId = alarmingId;
         ignorePress = true;
-        if (alarmKind == 0) Serial.printf("Alarm #%u susturuldu\n", alarmingId);
+        if (alarmKind == 0) {
+          Serial.printf("Alarm #%u susturuldu\n", alarmingId);
+          sendSilence(alarmingId);
+        }
         else Serial.println("Panel kapandi alarmi susturuldu");
         buzStart(1, 120, 0);
         showMsg("ALARM", "SUSTURULDU");
@@ -664,7 +690,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 18;
+const int FW_VER = 19;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1064,7 +1090,7 @@ void setup() {
   bootAt = millis();
   lastActivity = millis();
   Serial.println();
-  Serial.printf("WAVEX Kumanda v18 hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n",
+  Serial.printf("WAVEX Kumanda v19 hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n",
                 oledOk ? "VAR" : "YOK", useSH1106 ? "SH1106" : "SSD1306", (int)esp_reset_reason());
 }
 
