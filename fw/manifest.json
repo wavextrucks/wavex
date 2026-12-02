@@ -1,0 +1,12 @@
+{
+ "panel": {
+  "ver": 3,
+  "file": "fw/panel.bin",
+  "note": "Telefondan guncelleme destegi"
+ },
+ "kumanda": {
+  "ver": 18,
+  "file": "fw/kumanda.bin",
+  "note": "Hiza cubuklari, kopma nedeni, telefondan guncelleme"
+ }
+}
