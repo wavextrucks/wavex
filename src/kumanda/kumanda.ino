@@ -1,5 +1,6 @@
-// GUNCELLEME NOTU: Ortak susturma
-// WAVEX Kumanda v19 = v18 + ortak susturma: kumandada susturunca panel ve telefon da susar,
+// GUNCELLEME NOTU: Telefondan susturma her alarmi susturur
+// WAVEX Kumanda v20 = v19 + panelden gelen susturma (T_SILENCE) her alarmi susturur; alarm bittikten sonra da.
+// (v19 aciklamasi:) WAVEX Kumanda v19 = v18 + ortak susturma: kumandada susturunca panel ve telefon da susar,
 //   telefondan susturulunca kumanda da susar (WAVEX Panel v4 ile).
 // (v18 aciklamasi:) WAVEX Kumanda v18 = v17 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth). WAVEX Panel v3 ile birlikte.
 //   Bluetooth adi: WAVEX-Kumanda. Bu surum USB ile BIR KERE yuklenir; sonraki surumler telefondan.
@@ -307,6 +308,8 @@ volatile bool stPending = false;
 volatile uint8_t stArmed = 0, stFlags = 0;
 volatile uint16_t stAlarmId = 0;
 volatile int stRssi = 0;
+volatile bool silPending = false;
+volatile uint16_t silId = 0;
 volatile bool ackPending = false;
 volatile uint8_t ackResult = 0;
 volatile uint16_t ackId = 0;
@@ -390,6 +393,9 @@ void storeMsg(const uint8_t *data, int len, int rssi) {
     ackResult = m.a;
     ackId = m.id;
     ackPending = true;
+  } else if (m.type == T_SILENCE) {
+    silId = m.id;
+    silPending = true;
   }
 }
 
@@ -424,6 +430,19 @@ void startCmd(uint8_t target) {
 }
 
 void handleRadio() {
+  if (silPending) {
+    noInterrupts();
+    uint16_t id = silId;
+    silPending = false;
+    interrupts();
+    lastRx = millis();
+    if (alarming) {
+      alarming = false;           // telefondan/panelden susturuldu (her alarm turu)
+      silencedId = id;
+      Serial.printf("Alarm susturuldu (panelden, #%u)\n", id);
+      showMsg("ALARM", "SUSTURULDU");
+    }
+  }
   if (stPending) {
     noInterrupts();
     uint8_t a = stArmed, f = stFlags;
@@ -453,7 +472,7 @@ void handleRadio() {
       wake();
     }
 
-    if (alarming && alarmKind == 0 && panelAlarm && panelSilenced && aid == alarmingId) {
+    if (alarming && alarmKind == 0 && panelSilenced && aid == alarmingId) {
       alarming = false;            // baska yerden (telefon) susturuldu
       silencedId = aid;
       Serial.printf("Alarm #%u baska yerden susturuldu\n", aid);
@@ -690,7 +709,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 19;
+const int FW_VER = 20;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1090,7 +1109,7 @@ void setup() {
   bootAt = millis();
   lastActivity = millis();
   Serial.println();
-  Serial.printf("WAVEX Kumanda v19 hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n",
+  Serial.printf("WAVEX Kumanda v20 hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n",
                 oledOk ? "VAR" : "YOK", useSH1106 ? "SH1106" : "SSD1306", (int)esp_reset_reason());
 }
 
