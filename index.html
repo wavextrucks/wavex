@@ -199,10 +199,10 @@ nav button[aria-selected=true]{color:var(--ink);font-weight:700}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.1';
-const NEWS=['Telefondan panel ve kumanda yazılımı güncelleme (Alarm sekmesi → Yazılım güncelleme).',
-            'Panel ya da kumanda için yeni yazılım çıkınca Durum ekranında mavi uyarı görünür.',
-            'Bu “Yenilikler” penceresi her uygulama güncellemesinde bir kez açılır.'];
+const APP_VER='1.2';
+const NEWS=['Ortak susturma: alarmı telefondan susturunca kumanda da susar, kumandadan susturunca telefon da susar (panel v4 ve kumanda v19 gerekir).',
+            'Geçmiş ekranında “Alarm susturuldu” olayı görünür.',
+            'Panel ve kumanda için yeni yazılım var: Alarm sekmesi → Yazılım güncelleme.'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
@@ -211,7 +211,7 @@ const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===nu
 let S=null, events=[], connected=false, demo=false, dev=null, chCmd=null, chEv=null;
 let lastAlarmSeen=store.get('lastAlarm',0), audioCtx=null, alarmTimer=null, armedAtMs=0, demoTimer=null, lastEvCount=-1;
 const EV={arm:['Koruma açıldı','g'],disarm:['Koruma kapandı','m'],refuse:['Kurulamadı','a'],alarm:['ALARM — ışın kesildi','r'],
-          alarmEnd:['Alarm bitti, ışın geri geldi','m'],kLost:['Kumanda bağlantısı koptu','a'],kBack:['Kumanda yeniden bağlandı','g'],boot:['Panel açıldı','m']};
+          alarmEnd:['Alarm bitti, ışın geri geldi','m'],silence:['Alarm susturuldu','m'],kLost:['Kumanda bağlantısı koptu','a'],kBack:['Kumanda yeniden bağlandı','g'],boot:['Panel açıldı','m']};
 const EVsub={refuse:'Işın görülmüyordu',alarm:'Kumandaya alarm gönderildi'};
 
 /* ---------- tabs ---------- */
@@ -293,10 +293,11 @@ function applyStatus(dv){
   if(dv.byteLength<16)return;
   const f=dv.getUint8(1), n=Math.min(2,Math.max(1,dv.getUint8(2)));
   const armedAge=dv.getUint32(8,true);
-  S={armed:!!(f&1),alarm:!!(f&2),kLink:!!(f&4),h:[dv.getUint8(3),dv.getUint8(4)].slice(0,n).map(x=>Math.min(5,x)),
+  S={armed:!!(f&1),alarm:!!(f&2),kLink:!!(f&4),silenced:!!(f&8),h:[dv.getUint8(3),dv.getUint8(4)].slice(0,n).map(x=>Math.min(5,x)),
      alarmId:dv.getUint16(6,true),pBat:dv.getUint8(12),kBat:dv.getUint8(13),kRssi:dv.getInt8(14),evCount:dv.getUint8(15)};
   armedAtMs=Date.now()-armedAge*1000;
-  if(S.alarm&&S.alarmId!==lastAlarmSeen)startAlarm('Işın kesildi');
+  if(S.alarm&&!S.silenced&&S.alarmId!==lastAlarmSeen)startAlarm('Işın kesildi');
+  if($('alarm').classList.contains('on')&&S.alarm&&S.silenced&&S.alarmId!==0){stopAlarm();lastAlarmSeen=S.alarmId;store.set('lastAlarm',lastAlarmSeen);}
   if(connected&&S.evCount!==lastEvCount){lastEvCount=S.evCount;readEvents();}
   render();
 }
@@ -315,8 +316,9 @@ function startAlarm(txt){
   try{if($('optVib').checked&&navigator.vibrate)navigator.vibrate([400,200,400,200,400])}catch(e){}
   alarmTimer=setInterval(()=>{beep();try{if($('optVib').checked&&navigator.vibrate)navigator.vibrate([400,200,400])}catch(e){}},1500);
 }
-$('alarmOk').addEventListener('click',()=>{$('alarm').classList.remove('on');clearInterval(alarmTimer);
-  if(S){lastAlarmSeen=S.alarmId;store.set('lastAlarm',lastAlarmSeen)}});
+function stopAlarm(){$('alarm').classList.remove('on');clearInterval(alarmTimer);}
+$('alarmOk').addEventListener('click',()=>{stopAlarm();
+  if(S){lastAlarmSeen=S.alarmId;store.set('lastAlarm',lastAlarmSeen);if(S.alarm&&!S.silenced)sendCmd('SILENCE');}});
 $('testAlarm').addEventListener('click',()=>{unlockAudio();startAlarm('Deneme alarmı')});
 
 /* ---------- hold-to-confirm ---------- */
@@ -407,6 +409,7 @@ function demoCmd(c){
   const at=Date.now();
   if(c==='ARM'){if(Math.min(...D.h)===0){D.ev.unshift({t:'refuse',at});toastErr('Kurulamadı: ışın yok');}
     else{D.armed=true;D.armedAge=0;D.alarm=false;D.ev.unshift({t:'arm',at});}}
+  else if(c==='SILENCE'){if(D.alarm){D.ev.unshift({t:'silence',at});}}
   else if(c==='CUT'){if(!D.armed){toastErr('Önce sistemi kur');return;}D.alarm=true;D.alarmId++;D.ev.unshift({t:'alarm',at});
     setTimeout(()=>{if(D.alarm){D.alarm=false;D.ev.unshift({t:'alarmEnd',at:Date.now()});events=D.ev;}},10000);}
   else{D.armed=false;D.alarm=false;D.ev.unshift({t:'disarm',at});}
