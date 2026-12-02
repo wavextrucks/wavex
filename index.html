@@ -119,11 +119,18 @@ to{color:#1a0002;filter:none}}
 .prog{height:10px;border-radius:8px;background:var(--card2);overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;width:0;background:var(--blu)}
 .btn.sm{padding:10px 14px;min-height:44px;font-size:15px}
 .banner.upd-b{background:#10233f;color:#cfe0ff;border-color:#1f4170;cursor:pointer}
-@media (prefers-reduced-motion:reduce){#alarm .owl,#alarm h1{animation:none}}
+#splash{position:fixed;inset:0;z-index:200;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center}
+#splash .owl{width:min(62vw,250px);aspect-ratio:220/175;color:var(--ink);opacity:0;transform:scale(.3);animation:spGrow 2.4s cubic-bezier(.2,.7,.2,1) .2s forwards}
+#splash .word{margin-top:22px;color:var(--ink);font:800 34px/1 Inter,system-ui,sans-serif;letter-spacing:.55em;padding-left:.55em;opacity:0;animation:spFade 1s ease 1.9s forwards}
+#splash .slogan{margin-top:16px;color:var(--grn);font:600 17px/1.3 Inter,system-ui,sans-serif;opacity:0;transform:translateY(6px);animation:spRise 1s ease 2.5s forwards}
+#splash.out{animation:spOut .6s ease forwards;pointer-events:none}
+@keyframes spGrow{to{opacity:1;transform:scale(1)}}@keyframes spFade{to{opacity:1}}@keyframes spRise{to{opacity:1;transform:none}}@keyframes spOut{to{opacity:0;visibility:hidden}}
+@media (prefers-reduced-motion:reduce){#alarm .owl,#alarm h1{animation:none}#splash .owl,#splash .word,#splash .slogan{animation:none;opacity:1;transform:none}}
 :focus-visible{outline:3px solid var(--blu);outline-offset:2px}
 </style>
 </head>
 <body>
+<div id="splash" role="img" aria-label="WAVEX – Wavex'te her zaman güvende"><div class="owl"></div><div class="word">WAVEX</div><div class="slogan">Wavex'te her zaman güvende</div></div>
 <div class="wrap" id="app">
   <header>
     <div class="brand"><div class="owl" aria-hidden="true"></div>WAVEX</div>
@@ -223,10 +230,10 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.3.1';
-const NEWS=['Düzeltme: alarm bittikten sonra da “Sustur” kumandayı susturur (panel v5 ve kumanda v20 gerekir).',
-            'Sistem kuruluyken panel bağlantısı koparsa telefon turuncu “BAĞLANTI KOPTU” uyarısı verir.',
-            'Bluetooth işlemleri sıraya alındı, “Tekrar dene” gerektiren hata giderildi.'];
+const APP_VER='1.4';
+const NEWS=['Açılışta WAVEX karşılama ekranı: “Wavex\'te her zaman güvende”. Ekrana dokununca hemen geçer.',
+            'Sistem kuruluyken sensörlerde eski hiza yerine canlı “Işın var / yok” görünür.',
+            'Yazılım güncelleme bölümünde kumandaya bağlanınca düğme “Bağlı” olur; dokununca bağlantı kesilir.'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
@@ -255,6 +262,7 @@ $('optVib').addEventListener('change',e=>store.set('vib',e.target.checked));
 
 /* ---------- render ---------- */
 const hizaTxt=h=>h>=3?['Hizalı','g']:h>=1?['Zayıf hiza','a']:['Işın yok','r'];
+const beamSt=i=>{if(S&&S.armed){const ok=((S.beam||0)>>i)&1;return ok?['Işın var','g']:['Işın yok','r'];}return hizaTxt(S?S.h[i]:0);};
 const BEAMS=['Sol üst','Sol orta','Sol alt','Sağ üst','Sağ orta','Sağ alt','Ön','Arka'];
 const NONE=255;
 const beamName=i=>BEAMS[i]||('Işın '+(i+1));
@@ -289,7 +297,7 @@ function render(){
   sl.classList.toggle('dis',S.armed);sl.classList.toggle('arm',!S.armed);
   $('armTxt').innerHTML=(S.armed?'Sistemi kapat':'Sistemi kur')+' <small>· kaydır</small>';
   $('bsP').textContent=S.pBat===255?'—':'%'+S.pBat;$('bsK').textContent=S.kBat===255?'—':'%'+S.kBat;
-  $('sens').innerHTML=installed().map(([h,i])=>{const [t,c]=hizaTxt(h);
+  $('sens').innerHTML=installed().map(([h,i])=>{const [t,c]=beamSt(i);
     return `<div class="card sens"><b>${esc(beamName(i))}</b><div class="st ${c}"><i></i>${t}</div></div>`}).join('');
   const bat=(name,v)=>{
     if(v===255)return `<div class="bat"><span>${name}</span><div class="bar"></div><em class="m">—</em></div>`;
@@ -310,7 +318,7 @@ function trailerSvg(){
   seg.push({i:6,x1:92,y1:70,x2:208,y2:70});
   seg.push({i:7,x1:92,y1:402,x2:208,y2:402});
   const lines=seg.map(sg=>{
-    const h=S?S.h[sg.i]:NONE, has=h!==NONE, c=has?hizaTxt(h)[1]:'', col=has?BCOL[c]:'#3a3f46';
+    const h=S?S.h[sg.i]:NONE, has=h!==NONE, c=has?beamSt(sg.i)[1]:'', col=has?BCOL[c]:'#3a3f46';
     const sel=sg.i===selBeam;
     return `<g class="bm" data-i="${sg.i}" style="cursor:pointer">
       <line x1="${sg.x1}" y1="${sg.y1}" x2="${sg.x2}" y2="${sg.y2}" stroke="transparent" stroke-width="16"/>
@@ -333,7 +341,7 @@ function trailerSvg(){
 }
 function renderHiza(){
   if(!S){$('hizaInfo').textContent='Panele bağlanınca hiza burada canlı görünür.';$('trailer').innerHTML=trailerSvg();$('gauges').innerHTML='';$('blist').innerHTML='';return;}
-  $('hizaInfo').textContent=S.armed?'Koruma açıkken panel tam güçte nöbette; hiza ölçümü yalnız koruma kapalıyken yapılır.'
+  $('hizaInfo').textContent=S.armed?'Koruma açık: panel ışını tam güçte izliyor, burada yalnız “Işın var / yok” görünür. Hiza ölçümü koruma kapalıyken yapılır.'
                                    :'Canlı ölçüm. Dorse üzerinde bir ışına dokun, büyük göstergesi altta açılır.';
   const inst=installed();
   if(selBeam<0||S.h[selBeam]===NONE)selBeam=inst.length?inst[0][1]:-1;
@@ -341,15 +349,15 @@ function renderHiza(){
   $('trailer').querySelectorAll('.bm').forEach(g=>g.addEventListener('click',()=>{selBeam=+g.dataset.i;renderHiza();}));
   if(selBeam<0){$('gauges').innerHTML='<div class="card empty">Takılı ışın yok</div>';}
   else{
-    const h=S.h[selBeam],[t,c]=hizaTxt(h),col=BCOL[c];
+    const h=S.h[selBeam],[t,c]=beamSt(selBeam),col=BCOL[c];
     const bars=[0,1,2,3,4].map(k=>`<i class="${k<h?'f':''}" style="height:${30+k*17}%;${k<h?'background:'+col:''}"></i>`).join('');
     $('gauges').innerHTML=`<div class="card"><div class="ahead"><b style="font-size:19px">${esc(beamName(selBeam))}</b>
       <span class="big ${c}">${S.armed?'—':h+'/5'}</span></div><div class="gauge" style="${S.armed?'opacity:.35':''}">${bars}</div>
-      <div class="st ${c}"><i></i>${S.armed?'Koruma açık':t}</div></div>`;
+      <div class="st ${c}"><i></i>${S.armed?'Koruma açık · '+t:t}</div></div>`;
   }
   $('blist').innerHTML=BEAMS.map((n,i)=>{const h=S.h[i];
     if(h===NONE)return `<button class="bl" data-i="${i}" disabled><span>${n}</span><em class="m">takılı değil</em></button>`;
-    const [t,c]=hizaTxt(h);return `<button class="bl${i===selBeam?' sel':''}" data-i="${i}"><span>${n}</span><em class="${c}">${S.armed?'nöbette':h+'/5'}</em></button>`}).join('');
+    const [t,c]=beamSt(i);return `<button class="bl${i===selBeam?' sel':''}" data-i="${i}"><span>${n}</span><em class="${c}">${S.armed?t:h+'/5'}</em></button>`}).join('');
   $('blist').querySelectorAll('.bl:not([disabled])').forEach(b=>b.addEventListener('click',()=>{selBeam=+b.dataset.i;renderHiza();}));
 }
 
@@ -368,7 +376,7 @@ function applyStatus(dv){
   if(dv.byteLength>=24){for(let i=0;i<8;i++){const v=dv.getUint8(16+i);h8[i]=v===NONE?NONE:Math.min(5,v);}}
   else{for(let i=0;i<Math.min(n,2);i++)h8[i]=Math.min(5,dv.getUint8(3+i));}
   const armedAge=dv.getUint32(8,true);
-  S={armed:!!(f&1),alarm:!!(f&2),kLink:!!(f&4),silenced:!!(f&8),h:h8,
+  S={armed:!!(f&1),alarm:!!(f&2),kLink:!!(f&4),silenced:!!(f&8),h:h8,beam:dv.getUint8(5),
      alarmId:dv.getUint16(6,true),pBat:dv.getUint8(12),kBat:dv.getUint8(13),kRssi:dv.getInt8(14),evCount:dv.getUint8(15)};
   armedAtMs=Date.now()-armedAge*1000;
   if(S.alarm&&!S.silenced&&S.alarmId!==lastAlarmSeen&&S.alarmId!==shownAlarm){shownAlarm=S.alarmId;startAlarm('ALARM','Işın kesildi');}
@@ -500,7 +508,7 @@ function demoTick(){
   if(D.armed)D.armedAge++;
   const b=new ArrayBuffer(24),v=new DataView(b);for(let i=0;i<8;i++)v.setUint8(16+i,D.h[i]);
   v.setUint8(0,1);v.setUint8(1,(D.armed?1:0)|(D.alarm?2:0)|4|(D.silenced?8:0));v.setUint8(2,8);v.setUint8(3,D.h[0]);v.setUint8(4,D.h[1]);
-  v.setUint8(5,(D.h[0]?1:0)|(D.h[1]?2:0));v.setUint16(6,D.alarmId,true);v.setUint32(8,D.armed?D.armedAge:0,true);
+  {let bm=0;for(let i=0;i<8;i++)if(D.h[i]!==NONE&&D.h[i]>0)bm|=1<<i;if(D.alarm)bm&=~1;v.setUint8(5,bm);}v.setUint16(6,D.alarmId,true);v.setUint32(8,D.armed?D.armedAge:0,true);
   v.setUint8(12,D.pBat);v.setUint8(13,D.kBat);v.setInt8(14,-58);v.setUint8(15,D.ev.length);
   applyStatus(v);
 }
@@ -560,7 +568,7 @@ async function checkUpdate(which){
   const o=which==='panel'?panelOta:kumOta, el=$(which==='panel'?'uPanel':'uKum'), btn=$(which==='panel'?'uPanelBtn':'uKumBtn');
   if(!o)return;
   const m=await getManifest(), e=m&&m[which];
-  if(!e){el.textContent=`Sürüm v${o.ver} · güncelleme bilgisi alınamadı`;if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlan';}return;}
+  if(!e){el.textContent=`Sürüm v${o.ver} · güncelleme bilgisi alınamadı`;if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlı';btn.classList.add('ghost');}return;}
   if(e.ver>o.ver){
     el.textContent=`Sürüm v${o.ver} → yeni v${e.ver}: ${e.note||''}`;
     btn.hidden=false;btn.textContent='Güncelle';btn.classList.remove('ghost');
@@ -568,7 +576,7 @@ async function checkUpdate(which){
     ban.onclick=()=>{document.querySelector('nav button[data-v=alarm]').click();};
   }else{
     el.textContent=`Sürüm v${o.ver} · güncel`;
-    if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlan';btn.classList.add('ghost');}
+    if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlı';btn.classList.add('ghost');}
   }
 }
 async function otaFlash(which){
@@ -612,12 +620,12 @@ async function kumandaConnect(){
     kumDev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'WAVEX-Kumanda'}],optionalServices:[OTA_SVC]});
     $('uKum').textContent='Bağlanıyor…';
     const srv=await kumDev.gatt.connect();kumOta=await otaOpen(srv);
-    kumDev.addEventListener('gattserverdisconnected',()=>{kumOta=null;});
+    kumDev.addEventListener('gattserverdisconnected',()=>{kumOta=null;if(!otaBusy){$('uKumBtn').textContent='Bağlan';$('uKumBtn').classList.add('ghost');if(!/yüklendi/.test($('uKum').textContent))$('uKum').textContent='Kumanda bağlantısı kesildi';}});
     await checkUpdate('kumanda');
   }catch(e){if(e&&e.name==='NotFoundError')return;$('uKum').textContent='Kumandaya bağlanılamadı ('+(e&&e.message||e)+')';}
 }
 $('uPanelBtn').addEventListener('click',()=>{const b=$('uPanelBtn');if(b.dataset.retry==='1'){b.dataset.retry='';b.hidden=true;if(panelSrv)panelOtaTry();return;}otaFlash('panel');});
-$('uKumBtn').addEventListener('click',()=>{if(kumOta&&$('uKumBtn').textContent==='Güncelle')otaFlash('kumanda');else kumandaConnect();});
+$('uKumBtn').addEventListener('click',()=>{const t=$('uKumBtn').textContent;if(kumOta&&t==='Güncelle')otaFlash('kumanda');else if(kumOta&&t==='Bağlı'){try{kumDev&&kumDev.gatt.disconnect()}catch(x){}}else kumandaConnect();});
 
 /* ---------- yenilikler ---------- */
 if(store.get('seenVer','')!==APP_VER){
@@ -626,6 +634,7 @@ if(store.get('seenVer','')!==APP_VER){
 }
 $('newsOk').addEventListener('click',()=>{$('news').classList.remove('on');store.set('seenVer',APP_VER);});
 $('verTxt').textContent='Uygulama v'+APP_VER+' · panel bağlantısı Bluetooth (BLE)';
+(()=>{const sp=$('splash');if(!sp)return;const end=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),700);};const t=setTimeout(end,4300);sp.addEventListener('click',()=>{clearTimeout(t);end();});})();
 
 render();
 }
