@@ -1,6 +1,10 @@
-// GUNCELLEME NOTU: Telefondan guncelleme destegi
-// WAVEX Panel v3 = v2 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth)
-//   WAVEX Kumanda v18 ve WAVEX uygulamasi (web, Bluetooth) ile birlikte calisir.
+// GUNCELLEME NOTU: Ortak susturma, daha dogru hizalama
+// WAVEX Panel v4 = v3 + ortak susturma + daha dogru hizalama olcumu
+//   Alarm telefondan ("SILENCE") ya da kumandadan (T_SILENCE) susturulunca panel bunu herkese bildirir,
+//   telefon ve kumanda birlikte susar. Koruma acik kalir; yeni bir kesilme yeni alarm olur.
+//   Hizalama: kademe basina olcum 0,15 sn -> 0,30 sn (alici zayif kademede oturabilsin).
+// (v3 aciklamasi:) WAVEX Panel v3 = v2 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth)
+//   WAVEX Kumanda v19 ve WAVEX uygulamasi (web, Bluetooth) ile birlikte calisir.
 //   Bu surum USB ile BIR KERE yuklenir; sonraki surumler telefondan yuklenir.
 //   Koruma ACIKKEN guncelleme kabul edilmez.
 //
@@ -62,7 +66,7 @@ const uint8_t CHANNEL = 1;
 const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 const char* SECRET = "wavex-k1";
 
-enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4 };
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5 };
 
 struct __attribute__((packed)) Msg {
   uint32_t magic;
@@ -84,8 +88,8 @@ const unsigned long BURST_US = 500;
 const unsigned long GAP_US = 500;
 const int NUM_LEVELS = 5;
 const int LEVEL_DUTY[NUM_LEVELS] = {512, 205, 102, 51, 26};   // 10 bit: K1 %50 ... K5 %2,5
-const unsigned long LVL_WIN_MS = 150;   // hizalama: kademe basina olcum suresi
-const unsigned long LVL_SKIP_MS = 40;   // kademe degisince alicinin oturma suresi
+const unsigned long LVL_WIN_MS = 300;   // hizalama: kademe basina olcum suresi
+const unsigned long LVL_SKIP_MS = 80;   // kademe degisince alicinin oturma suresi
 const int FULL_MIN = 45;                // TAM esigi (tam alim ~%54)
 const unsigned long WIN_MS = 100;       // nobet: olcum penceresi
 const int OK_MIN = 25;                  // nobet: bu ve ustu isin VAR
@@ -105,6 +109,7 @@ bool armed = false;
 bool beamOk = false;
 bool alarmActive = false;
 uint16_t alarmId = 0;
+bool alarmSilenced = false;          // mevcut alarm susturuldu mu
 unsigned long alarmEndAt = 0, armedAt = 0;
 int cutCount = 0, lastPct = 0;
 int hiza = 0;                      // 0-5
@@ -132,6 +137,8 @@ int8_t kRssi = 0;
 volatile bool cmdPending = false;
 volatile uint8_t cmdTarget = 0;
 volatile uint16_t cmdId = 0;
+volatile bool silencePending = false;
+volatile uint16_t silenceId = 0;
 volatile bool helloPending = false;
 volatile uint8_t helloBat = 255;
 volatile int helloRssi = 0;
@@ -139,7 +146,7 @@ volatile int helloRssi = 0;
 Preferences prefs;
 
 // Bluetooth'tan gelen komut
-volatile int bleCmd = -1;          // -1 yok, 0 kapat, 1 kur
+volatile int bleCmd = -1;          // -1 yok, 0 kapat, 1 kur, 2 sustur
 bool bleConnected = false;
 BLECharacteristic *chSt = nullptr, *chEv = nullptr;
 
@@ -149,8 +156,8 @@ struct Ev { uint8_t t; unsigned long at; };
 Ev evs[EV_MAX];
 int evCount = 0;                   // kayitli olay (en fazla EV_MAX)
 uint8_t evCounter = 0;             // her yeni olayda artar (uygulama yeniden okur)
-const char* EV_NAME[] = {"boot", "arm", "disarm", "refuse", "alarm", "alarmEnd", "kLost", "kBack"};
-enum { E_BOOT, E_ARM, E_DISARM, E_REFUSE, E_ALARM, E_ALARMEND, E_KLOST, E_KBACK };
+const char* EV_NAME[] = {"boot", "arm", "disarm", "refuse", "alarm", "alarmEnd", "kLost", "kBack", "silence"};
+enum { E_BOOT, E_ARM, E_DISARM, E_REFUSE, E_ALARM, E_ALARMEND, E_KLOST, E_KBACK, E_SILENCE };
 
 void addEvent(uint8_t t) {
   for (int i = EV_MAX - 1; i > 0; i--) evs[i] = evs[i - 1];
@@ -199,7 +206,7 @@ void sendMsg(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
 }
 
 void sendStatus() {
-  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2);
+  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2) | ((alarmActive && alarmSilenced) ? 32 : 0);
   sendMsg(T_STATUS, armed ? 1 : 0, flags, alarmId);
   lastStatus = millis();
 }
@@ -214,6 +221,9 @@ void storeMsg(const uint8_t *data, int len, int rssi) {
     cmdTarget = m.a;
     cmdId = m.id;
     cmdPending = true;
+  } else if (m.type == T_SILENCE) {
+    silenceId = m.id;
+    silencePending = true;
   } else if (m.type == T_HELLO) {
     helloBat = m.a;
     helloRssi = rssi;
@@ -244,6 +254,7 @@ class CmdCb : public BLECharacteristicCallbacks {
     s.trim();
     if (s == "ARM") bleCmd = 1;
     else if (s == "DISARM") bleCmd = 0;
+    else if (s == "SILENCE") bleCmd = 2;
   }
 };
 
@@ -257,7 +268,7 @@ class EvCb : public BLECharacteristicCallbacks {
 void fillBleStatus(uint8_t *b) {
   uint32_t age = armed ? (millis() - armedAt) / 1000 : 0;
   b[0] = 1;
-  b[1] = (armed ? 1 : 0) | (alarmActive ? 2 : 0) | (kLink ? 4 : 0);
+  b[1] = (armed ? 1 : 0) | (alarmActive ? 2 : 0) | (kLink ? 4 : 0) | ((alarmActive && alarmSilenced) ? 8 : 0);
   b[2] = 1;                              // test panelinde 1 isin
   b[3] = (uint8_t)hiza;
   b[4] = 0;
@@ -305,7 +316,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 3;
+const int FW_VER = 4;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -505,6 +516,7 @@ void startAlarm() {
   alarmId++;
   if (alarmId == 0) alarmId = 1;
   alarmActive = true;
+  alarmSilenced = false;
   alarmEndAt = millis() + ALARM_HOLD_MS;
   addEvent(E_ALARM);
   Serial.printf(">>> ALARM #%u: isin kesildi\n", alarmId);
@@ -634,6 +646,15 @@ uint8_t applyCommand(uint8_t target, const char* from) {
   return result;
 }
 
+void silenceAlarm(uint16_t id, const char* from) {
+  if (!alarmActive || alarmSilenced || id != alarmId) return;
+  alarmSilenced = true;
+  addEvent(E_SILENCE);
+  Serial.printf("Alarm #%u susturuldu (%s)\n", alarmId, from);
+  sendStatus();
+  bleUpdate(true);
+}
+
 void handleCommand() {
   if (cmdPending) {
     noInterrupts();
@@ -654,7 +675,15 @@ void handleCommand() {
   if (bleCmd >= 0) {
     int c = bleCmd;
     bleCmd = -1;
-    applyCommand((uint8_t)c, "telefon");
+    if (c == 2) silenceAlarm(alarmId, "telefon");
+    else applyCommand((uint8_t)c, "telefon");
+  }
+  if (silencePending) {
+    noInterrupts();
+    uint16_t id = silenceId;
+    silencePending = false;
+    interrupts();
+    silenceAlarm(id, "kumanda");
   }
 }
 
