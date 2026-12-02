@@ -199,8 +199,8 @@ nav button[aria-selected=true]{color:var(--ink);font-weight:700}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.2';
-const NEWS=['Ortak susturma: alarmı telefondan susturunca kumanda da susar, kumandadan susturunca telefon da susar (panel v4 ve kumanda v19 gerekir).',
+const APP_VER='1.2.1';
+const NEWS=['Yazılım güncelleme ekranı hatayı açıkça gösteriyor, “Tekrar dene” düğmesi eklendi.','Ortak susturma: alarmı telefondan susturunca kumanda da susar, kumandadan susturunca telefon da susar (panel v4 ve kumanda v19 gerekir).',
             'Geçmiş ekranında “Alarm susturuldu” olayı görünür.',
             'Panel ve kumanda için yeni yazılım var: Alarm sekmesi → Yazılım güncelleme.'];
 const $=id=>document.getElementById(id);
@@ -369,7 +369,7 @@ async function linkUp(){
   await st.startNotifications();
   stopDemo();connected=true;lastEvCount=-1;
   applyStatus(await st.readValue());
-  try{panelOta=await otaOpen(srv);checkUpdate('panel');}catch(e){$('uPanel').textContent='Bu panel yazılımı telefondan güncellenemiyor (v3 öncesi)';}
+  panelSrv=srv;await panelOtaTry();
 }
 async function readEvents(){
   if(!chEv)return;
@@ -419,6 +419,18 @@ $('demoCut').addEventListener('click',()=>{unlockAudio();if(!demo)startDemo('');
 
 
 /* ---------- yazilim guncelleme (OTA) ---------- */
+let panelSrv=null;
+async function panelOtaTry(){
+  const el=$('uPanel'),btn=$('uPanelBtn');
+  el.textContent='Güncelleme bilgisi alınıyor…';
+  try{panelOta=await otaOpen(panelSrv);await checkUpdate('panel');}
+  catch(e){
+    let svcs='';
+    try{const l=await panelSrv.getPrimaryServices();svcs=' · servisler: '+l.map(x=>x.uuid.slice(4,8)).join(',');}catch(x){}
+    el.textContent='Güncelleme bölümüne ulaşılamadı: '+(e&&(e.name+' '+e.message)||e)+svcs;
+    btn.hidden=false;btn.textContent='Tekrar dene';btn.classList.add('ghost');btn.dataset.retry='1';
+  }
+}
 let manifest=null, panelOta=null, kumOta=null, kumDev=null, otaBusy=false;
 async function getManifest(){
   if(manifest)return manifest;
@@ -505,7 +517,7 @@ async function kumandaConnect(){
     await checkUpdate('kumanda');
   }catch(e){if(e&&e.name==='NotFoundError')return;$('uKum').textContent='Kumandaya bağlanılamadı ('+(e&&e.message||e)+')';}
 }
-$('uPanelBtn').addEventListener('click',()=>otaFlash('panel'));
+$('uPanelBtn').addEventListener('click',()=>{const b=$('uPanelBtn');if(b.dataset.retry==='1'){b.dataset.retry='';b.hidden=true;if(panelSrv)panelOtaTry();return;}otaFlash('panel');});
 $('uKumBtn').addEventListener('click',()=>{if(kumOta&&$('uKumBtn').textContent==='Güncelle')otaFlash('kumanda');else kumandaConnect();});
 
 /* ---------- yenilikler ---------- */
