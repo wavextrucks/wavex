@@ -5,8 +5,8 @@
   "note": "Sustur alarm bittikten sonra da calisir, alarm numarasi hafizada"
  },
  "kumanda": {
-  "ver": 19,
+  "ver": 20,
   "file": "fw/kumanda.bin",
-  "note": "Ortak susturma"
+  "note": "Telefondan susturma her alarmi susturur"
  }
 }
