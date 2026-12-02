@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 4,
+  "ver": 5,
   "file": "fw/panel.bin",
-  "note": "Ortak susturma, daha dogru hizalama"
+  "note": "Sustur alarm bittikten sonra da calisir, alarm numarasi hafizada"
  },
  "kumanda": {
   "ver": 19,
