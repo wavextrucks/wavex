@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 5,
+  "ver": 6,
   "file": "fw/panel.bin",
-  "note": "Sustur alarm bittikten sonra da calisir, alarm numarasi hafizada"
+  "note": "Yanlis alarm duzeltmesi (donanim zamanlamali isin), nobet gucu hizaya gore"
  },
  "kumanda": {
   "ver": 20,
