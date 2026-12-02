@@ -119,18 +119,40 @@ to{color:#1a0002;filter:none}}
 .prog{height:10px;border-radius:8px;background:var(--card2);overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;width:0;background:var(--blu)}
 .btn.sm{padding:10px 14px;min-height:44px;font-size:15px}
 .banner.upd-b{background:#10233f;color:#cfe0ff;border-color:#1f4170;cursor:pointer}
-#splash{position:fixed;inset:0;z-index:200;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center}
-#splash .owl{width:min(62vw,250px);aspect-ratio:220/175;color:var(--ink);opacity:0;transform:scale(.3);animation:spGrow 2.4s cubic-bezier(.2,.7,.2,1) .2s forwards}
-#splash .word{margin-top:22px;color:var(--ink);font:800 34px/1 Inter,system-ui,sans-serif;letter-spacing:.55em;padding-left:.55em;opacity:0;animation:spFade 1s ease 1.9s forwards}
-#splash .slogan{margin-top:16px;color:var(--grn);font:600 17px/1.3 Inter,system-ui,sans-serif;opacity:0;transform:translateY(6px);animation:spRise 1s ease 2.5s forwards}
-#splash.out{animation:spOut .6s ease forwards;pointer-events:none}
+#splash{position:fixed;inset:0;z-index:200;background:#050506;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+#splash .stage{position:relative;width:min(82vw,340px);aspect-ratio:1}
+#splash .swirl{position:absolute;inset:0;width:100%;height:100%;opacity:0;animation:spFade 1.6s ease .3s forwards;filter:drop-shadow(0 0 6px rgba(239,40,40,.55))}
+#splash .swirl g{transform-origin:100px 100px;transform-box:view-box}
+#splash .s1{animation:spSpin 5.5s linear infinite}#splash .s2{animation:spSpin 8s linear infinite reverse}#splash .s3{animation:spSpin 3.8s linear infinite}#splash .s4{animation:spSpin 11s linear infinite reverse}
+#splash .bird{position:absolute;left:21%;top:25%;width:58%;aspect-ratio:220/175;opacity:0;transform:scale(.3);animation:spGrow 2.8s cubic-bezier(.2,.7,.2,1) .4s forwards}
+#splash .bird .owl{position:absolute;inset:0;color:#d6d8dc}
+#splash .eye{position:absolute;top:49%;width:13%;aspect-ratio:1;margin:-6.5% 0 0 -6.5%;border-radius:50%;background:radial-gradient(circle,#ff2a2a 0 45%,rgba(255,30,30,.6) 60%,transparent 72%);mix-blend-mode:multiply;opacity:0;animation:spFade .8s ease 3s forwards,spEye 1.6s ease-in-out 3.8s infinite alternate}
+#splash .eye.l{left:32%}#splash .eye.r{left:68%}
+#splash .word{margin-top:6px;color:#f2f3f5;font:900 clamp(44px,15vw,64px)/1 Inter,system-ui,sans-serif;letter-spacing:.04em;opacity:0;transform:translateY(10px);animation:spRise 1s ease 3s forwards}
+#splash .word b{color:#e5262b;font-weight:900}
+#splash .slogan{margin-top:14px;color:#f2f3f5;font:700 clamp(13px,4.3vw,17px)/1 Inter,system-ui,sans-serif;letter-spacing:.32em;padding-left:.32em;opacity:0;animation:spFade 1s ease 3.8s forwards}
+#splash .slogan b{color:#e5262b}
+#splash .div{display:flex;align-items:center;gap:8px;margin-top:14px;opacity:0;animation:spFade 1s ease 4.5s forwards}
+#splash .div i{display:block;width:70px;height:2px;background:linear-gradient(90deg,transparent,#e5262b)}#splash .div i+svg+i{background:linear-gradient(90deg,#e5262b,transparent)}
+#splash .tag{margin-top:10px;color:#b7bac0;font:600 clamp(11px,3.4vw,13px)/1 Inter,system-ui,sans-serif;letter-spacing:.28em;padding-left:.28em;opacity:0;animation:spFade 1s ease 4.9s forwards}
+#splash .tag:before,#splash .tag:after{content:"—";color:#e5262b;margin:0 .6em}
+#splash.out{animation:spOut .7s ease forwards;pointer-events:none}
 @keyframes spGrow{to{opacity:1;transform:scale(1)}}@keyframes spFade{to{opacity:1}}@keyframes spRise{to{opacity:1;transform:none}}@keyframes spOut{to{opacity:0;visibility:hidden}}
-@media (prefers-reduced-motion:reduce){#alarm .owl,#alarm h1{animation:none}#splash .owl,#splash .word,#splash .slogan{animation:none;opacity:1;transform:none}}
+@keyframes spSpin{to{transform:rotate(360deg)}}@keyframes spEye{from{filter:brightness(.8)}to{filter:brightness(1.35)}}
+@media (prefers-reduced-motion:reduce){#alarm .owl,#alarm h1{animation:none}#splash *{animation:none!important;opacity:1!important;transform:none!important}}
 :focus-visible{outline:3px solid var(--blu);outline-offset:2px}
 </style>
 </head>
 <body>
-<div id="splash" role="img" aria-label="WAVEX – Wavex'te her zaman güvende"><div class="owl"></div><div class="word">WAVEX</div><div class="slogan">Wavex'te her zaman güvende</div></div>
+<div id="splash" role="img" aria-label="WAVEX – her zaman güvende"><div class="stage"><svg class="swirl" viewBox="0 0 200 200" aria-hidden="true" fill="none" stroke-linecap="round">
+<g class="s1"><circle cx="100" cy="100" r="88" stroke="#e5262b" stroke-width="7" stroke-dasharray="210 343"/><circle cx="100" cy="100" r="88" stroke="#ff4a4a" stroke-width="2" stroke-dasharray="120 433" stroke-dashoffset="-260" opacity=".8"/></g>
+<g class="s2"><circle cx="100" cy="100" r="78" stroke="#b5161b" stroke-width="5" stroke-dasharray="170 320" opacity=".9"/><circle cx="100" cy="100" r="78" stroke="#e5262b" stroke-width="3" stroke-dasharray="90 400" stroke-dashoffset="-230"/></g>
+<g class="s3"><circle cx="100" cy="100" r="94" stroke="#e5262b" stroke-width="1.5" stroke-dasharray="80 510" opacity=".7"/><circle cx="100" cy="100" r="70" stroke="#ff3b3b" stroke-width="2" stroke-dasharray="60 380" stroke-dashoffset="-180" opacity=".75"/></g>
+<g class="s4"><circle cx="100" cy="100" r="83" stroke="#7d0f12" stroke-width="10" stroke-dasharray="140 382" opacity=".7"/></g></svg>
+<div class="bird"><div class="owl"></div><i class="eye l"></i><i class="eye r"></i></div></div>
+<div class="word">WAVE<b>X</b></div><div class="slogan">HER ZAMAN <b>GÜVENDE</b></div>
+<div class="div"><i></i><svg width="18" height="20" viewBox="0 0 24 26" aria-hidden="true"><path d="M12 1 3 4.5v7c0 6 4 10.5 9 13 5-2.5 9-7 9-13v-7z" fill="none" stroke="#e5262b" stroke-width="2.2"/><path d="M12 7l-4 1.6v3.2c0 2.8 1.8 4.8 4 6 2.2-1.2 4-3.2 4-6V8.6z" fill="#e5262b"/></svg><i></i></div>
+<div class="tag">TIR GÜVENLİK SİSTEMİ</div></div>
 <div class="wrap" id="app">
   <header>
     <div class="brand"><div class="owl" aria-hidden="true"></div>WAVEX</div>
@@ -230,8 +252,8 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.4';
-const NEWS=['Açılışta WAVEX karşılama ekranı: “Wavex\'te her zaman güvende”. Ekrana dokununca hemen geçer.',
+const APP_VER='1.4.1';
+const NEWS=['Açılışta WAVEX karşılama ekranı: dönen kırmızı halkalar içinde baykuş, “Her zaman güvende”. Ekrana dokununca hemen geçer.',
             'Sistem kuruluyken sensörlerde eski hiza yerine canlı “Işın var / yok” görünür.',
             'Yazılım güncelleme bölümünde kumandaya bağlanınca düğme “Bağlı” olur; dokununca bağlantı kesilir.'];
 const $=id=>document.getElementById(id);
@@ -634,7 +656,7 @@ if(store.get('seenVer','')!==APP_VER){
 }
 $('newsOk').addEventListener('click',()=>{$('news').classList.remove('on');store.set('seenVer',APP_VER);});
 $('verTxt').textContent='Uygulama v'+APP_VER+' · panel bağlantısı Bluetooth (BLE)';
-(()=>{const sp=$('splash');if(!sp)return;const end=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),700);};const t=setTimeout(end,4300);sp.addEventListener('click',()=>{clearTimeout(t);end();});})();
+(()=>{const sp=$('splash');if(!sp)return;const end=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),700);};const t=setTimeout(end,7000);sp.addEventListener('click',()=>{clearTimeout(t);end();});})();
 
 render();
 }
