@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 3,
+  "ver": 4,
   "file": "fw/panel.bin",
-  "note": "Telefondan guncelleme destegi"
+  "note": "Ortak susturma, daha dogru hizalama"
  },
  "kumanda": {
   "ver": 18,
