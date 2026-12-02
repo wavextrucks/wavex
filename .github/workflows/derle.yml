@@ -1,0 +1,38 @@
+# WAVEX: src/ icindeki panel ve kumanda yazilimlarini derler, fw/ klasorune koyar.
+# src/panel/panel.ino ya da src/kumanda/kumanda.ino degisince kendiliginden calisir.
+name: Yazilimlari derle
+on:
+  push:
+    paths: ['src/**', '.github/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: ESP32 ve kutuphaneleri kur
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12
+          arduino-cli lib install "Adafruit SSD1306" "Adafruit GFX Library" "Adafruit BusIO"
+      - name: Derle
+        run: |
+          mkdir -p fw
+          for d in panel kumanda; do
+            arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir build/$d src/$d
+            cp build/$d/$d.ino.bin fw/$d.bin
+          done
+      - name: Surum listesini yaz
+        run: python3 .github/manifest.py
+      - name: Kaydet
+        run: |
+          git config user.name "wavex-derleyici"
+          git config user.email "wavex-derleyici@users.noreply.github.com"
+          git add fw
+          git commit -m "Yazilimlar derlendi" || echo "Degisiklik yok"
+          git push
