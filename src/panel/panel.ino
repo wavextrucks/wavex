@@ -1,1 +1,771 @@
-gecici
+// GUNCELLEME NOTU: Telefondan guncelleme destegi
+// WAVEX Panel v3 = v2 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth)
+//   WAVEX Kumanda v18 ve WAVEX uygulamasi (web, Bluetooth) ile birlikte calisir.
+//   Bu surum USB ile BIR KERE yuklenir; sonraki surumler telefondan yuklenir.
+//   Koruma ACIKKEN guncelleme kabul edilmez.
+//
+// ONEMLI - Arduino IDE ayari (bir kere):
+//   Araclar > Partition Scheme > "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"
+//   (iki yazilim alani: biri calisirken digerine yeni surum yazilir.)
+//
+// Test paneli: ESP32 DevKit 30 pin.
+//   Verici: D25 -> BC337 -> TSAL6100 (5 V, 2x10 Ohm). 38 kHz tasiyici, 500 us acik / 500 us kapali patlamalar.
+//   Alici : TSSP4038 cikisi D13 (isik gorunce LOW).
+//   Gunes : BPW34, VP (GPIO36).
+//   LED   : kart uzerindeki mavi LED (GPIO2).
+//
+// Isleyis:
+//   KORUMA KAPALI: isin her turda 5 guc kademesinde denenir (tur ~0,8 sn) -> HIZA 0..5
+//                  (K1'den baslayarak arka arkaya TAM gecen kademe sayisi). Kumanda ve telefon canli gosterir.
+//   KURMA: HIZA 0 ise reddedilir; 1-2 ise kurulur ama "HIZA ZAYIF" bildirilir; 3+ sorunsuz.
+//   KORUMA ACIK  : isin tam guc (K1) ile izlenir; 200 ms'den uzun kesilirse ALARM.
+//   Alarm, isin geri geldikten 10 sn sonra panelde biter; kumanda sofor susturana kadar calar.
+//   Koruma durumu hafizaya yazilir: elektrik kesilip gelirse panel KORUMA ACIK olarak geri acilir.
+//   Komutlar kumandadan (ESP-NOW) ya da telefondan (Bluetooth) gelebilir.
+// Panel LED'i:
+//   KAPALI: HIZA 3+ ise surekli, 1-2 ise yavas yanip soner, 0 ise soner | KURULU: surekli | ALARM: hizli yanip soner
+//
+// ESP-NOW mesajlari (kanal 1, imzali):
+//   STATUS (panel->kumanda): a = koruma (0/1), b = bit0 isin var, bit1 alarm, bit2-4 HIZA (0-5), id = alarm no
+//   CMD    (kumanda->panel): a = 1 kur / 0 kapat, id = komut no
+//   ACK    (panel->kumanda): a = 0 kapandi / 1 kuruldu / 2 kurulamadi (isin yok) / 3 kuruldu ama hiza zayif
+//   HELLO  (kumanda->panel): a = kumanda pili %, her 3 sn
+//
+// Bluetooth (BLE) - uygulama ile ayni:
+//   Servis b6a10001-5e7d-4a6f-9c2e-57415645584e, ad "WAVEX-Panel"
+//   DURUM  b6a10002-... (read+notify) 16 bayt | OLAYLAR b6a10003-... (read) JSON | KOMUT b6a10004-... (write) "ARM"/"DISARM"
+// Seri ekran: 115200 baud.
+
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
+#include <Preferences.h>
+
+#define TX_PIN 25
+#define RX_PIN 13
+#define SUN_PIN 36
+#define LED_PIN 2
+#define CARRIER_HZ 38000
+#define PWM_BITS 10
+
+#if ESP_ARDUINO_VERSION_MAJOR < 3
+#define TX_CH 0
+#endif
+
+// ---- Telsiz (ESP-NOW) ----
+#define MAGIC 0x57415658UL            // "WAVX"
+const uint8_t CHANNEL = 1;
+const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+const char* SECRET = "wavex-k1";
+
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4 };
+
+struct __attribute__((packed)) Msg {
+  uint32_t magic;
+  uint8_t type;
+  uint8_t a;
+  uint8_t b;
+  uint16_t id;
+  uint16_t sig;
+};
+
+// ---- Bluetooth ----
+#define BLE_SVC "b6a10001-5e7d-4a6f-9c2e-57415645584e"
+#define BLE_ST  "b6a10002-5e7d-4a6f-9c2e-57415645584e"
+#define BLE_EV  "b6a10003-5e7d-4a6f-9c2e-57415645584e"
+#define BLE_CMD "b6a10004-5e7d-4a6f-9c2e-57415645584e"
+
+// ---- Isin ayarlari ----
+const unsigned long BURST_US = 500;
+const unsigned long GAP_US = 500;
+const int NUM_LEVELS = 5;
+const int LEVEL_DUTY[NUM_LEVELS] = {512, 205, 102, 51, 26};   // 10 bit: K1 %50 ... K5 %2,5
+const unsigned long LVL_WIN_MS = 150;   // hizalama: kademe basina olcum suresi
+const unsigned long LVL_SKIP_MS = 40;   // kademe degisince alicinin oturma suresi
+const int FULL_MIN = 45;                // TAM esigi (tam alim ~%54)
+const unsigned long WIN_MS = 100;       // nobet: olcum penceresi
+const int OK_MIN = 25;                  // nobet: bu ve ustu isin VAR
+const int CUT_MAX = 10;                 // nobet: bu ve alti isin KESIK
+const int CUT_WINDOWS = 2;              // arka arkaya kesik pencere -> alarm (200 ms)
+const unsigned long ALARM_HOLD_MS = 10000;
+
+// ---- Zamanlama ----
+const unsigned long STATUS_MS = 1000;
+const unsigned long STATUS_ALARM_MS = 300;
+const unsigned long BLE_MS = 1000;
+const unsigned long REPORT_MS = 5000;
+const unsigned long KUMANDA_LOST_MS = 10000;
+
+// ---- Durum ----
+bool armed = false;
+bool beamOk = false;
+bool alarmActive = false;
+uint16_t alarmId = 0;
+unsigned long alarmEndAt = 0, armedAt = 0;
+int cutCount = 0, lastPct = 0;
+int hiza = 0;                      // 0-5
+int lvlResult[NUM_LEVELS];
+int lvlIdx = 0;                    // hizalama: su anki kademe
+unsigned long lvlStart = 0;
+
+bool carrierOn = false;
+int curDuty = 512;
+unsigned long burstEdge = 0;
+unsigned long winStart = 0, samples = 0, lowSamples = 0;
+unsigned long lastStatus = 0, lastReport = 0, lastBle = 0;
+
+uint16_t lastCmdId = 0;
+uint8_t lastCmdResult = 0;
+bool haveLastCmd = false;
+
+// Kumanda nabzi
+bool kLink = false;
+unsigned long kLastHello = 0;
+uint8_t kBat = 255;
+int8_t kRssi = 0;
+
+// Telsizden gelenler (geri cagirmadan loop'a)
+volatile bool cmdPending = false;
+volatile uint8_t cmdTarget = 0;
+volatile uint16_t cmdId = 0;
+volatile bool helloPending = false;
+volatile uint8_t helloBat = 255;
+volatile int helloRssi = 0;
+
+Preferences prefs;
+
+// Bluetooth'tan gelen komut
+volatile int bleCmd = -1;          // -1 yok, 0 kapat, 1 kur
+bool bleConnected = false;
+BLECharacteristic *chSt = nullptr, *chEv = nullptr;
+
+// ---- Olay kaydi ----
+const int EV_MAX = 20;
+struct Ev { uint8_t t; unsigned long at; };
+Ev evs[EV_MAX];
+int evCount = 0;                   // kayitli olay (en fazla EV_MAX)
+uint8_t evCounter = 0;             // her yeni olayda artar (uygulama yeniden okur)
+const char* EV_NAME[] = {"boot", "arm", "disarm", "refuse", "alarm", "alarmEnd", "kLost", "kBack"};
+enum { E_BOOT, E_ARM, E_DISARM, E_REFUSE, E_ALARM, E_ALARMEND, E_KLOST, E_KBACK };
+
+void addEvent(uint8_t t) {
+  for (int i = EV_MAX - 1; i > 0; i--) evs[i] = evs[i - 1];
+  evs[0].t = t;
+  evs[0].at = millis();
+  if (evCount < EV_MAX) evCount++;
+  evCounter++;
+}
+
+String eventsJson() {
+  String s = "[";
+  unsigned long now = millis();
+  for (int i = 0; i < evCount; i++) {
+    if (i) s += ",";
+    s += "{\"t\":\"";
+    s += EV_NAME[evs[i].t];
+    s += "\",\"age\":";
+    s += String((now - evs[i].at) / 1000);
+    s += "}";
+  }
+  s += "]";
+  return s;
+}
+
+// ---- Imza ----
+uint16_t sigOf(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
+  char t[48];
+  snprintf(t, sizeof(t), "%u,%u,%u,%u,%s", type, a, b, id, SECRET);
+  uint32_t h = 2166136261u;
+  for (int i = 0; t[i]; i++) {
+    h ^= (uint8_t)t[i];
+    h *= 16777619u;
+  }
+  return (uint16_t)(h & 0xFFFF);
+}
+
+void sendMsg(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
+  Msg m;
+  m.magic = MAGIC;
+  m.type = type;
+  m.a = a;
+  m.b = b;
+  m.id = id;
+  m.sig = sigOf(type, a, b, id);
+  esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
+}
+
+void sendStatus() {
+  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2);
+  sendMsg(T_STATUS, armed ? 1 : 0, flags, alarmId);
+  lastStatus = millis();
+}
+
+void storeMsg(const uint8_t *data, int len, int rssi) {
+  if (len != (int)sizeof(Msg)) return;
+  Msg m;
+  memcpy(&m, data, sizeof(Msg));
+  if (m.magic != MAGIC) return;
+  if (m.sig != sigOf(m.type, m.a, m.b, m.id)) return;
+  if (m.type == T_CMD) {
+    cmdTarget = m.a;
+    cmdId = m.id;
+    cmdPending = true;
+  } else if (m.type == T_HELLO) {
+    helloBat = m.a;
+    helloRssi = rssi;
+    helloPending = true;
+  }
+}
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) { storeMsg(data, len, info->rx_ctrl->rssi); }
+#else
+void onRecv(const uint8_t *mac, const uint8_t *data, int len) { storeMsg(data, len, 0); }
+#endif
+
+// ---- Bluetooth geri cagirmalari ----
+class SrvCb : public BLEServerCallbacks {
+  void onConnect(BLEServer *s) { bleConnected = true; Serial.println("Telefon baglandi"); }
+  void onDisconnect(BLEServer *s) {
+    bleConnected = false;
+    Serial.println("Telefon ayrildi");
+    BLEDevice::startAdvertising();
+  }
+};
+
+class CmdCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    String s = String(v.c_str());
+    s.trim();
+    if (s == "ARM") bleCmd = 1;
+    else if (s == "DISARM") bleCmd = 0;
+  }
+};
+
+class EvCb : public BLECharacteristicCallbacks {
+  void onRead(BLECharacteristic *c) {
+    String j = eventsJson();
+    c->setValue((uint8_t *)j.c_str(), j.length());
+  }
+};
+
+void fillBleStatus(uint8_t *b) {
+  uint32_t age = armed ? (millis() - armedAt) / 1000 : 0;
+  b[0] = 1;
+  b[1] = (armed ? 1 : 0) | (alarmActive ? 2 : 0) | (kLink ? 4 : 0);
+  b[2] = 1;                              // test panelinde 1 isin
+  b[3] = (uint8_t)hiza;
+  b[4] = 0;
+  b[5] = beamOk ? 1 : 0;
+  b[6] = alarmId & 0xFF;
+  b[7] = alarmId >> 8;
+  b[8] = age & 0xFF;
+  b[9] = (age >> 8) & 0xFF;
+  b[10] = (age >> 16) & 0xFF;
+  b[11] = (age >> 24) & 0xFF;
+  b[12] = 255;                           // panel pili olculmuyor (powerbank)
+  b[13] = kLink ? kBat : 255;
+  b[14] = kLink ? (uint8_t)kRssi : 0;
+  b[15] = evCounter;
+}
+
+void bleUpdate(bool notify) {
+  if (!chSt) return;
+  uint8_t b[16];
+  fillBleStatus(b);
+  chSt->setValue(b, 16);
+  if (notify && bleConnected) chSt->notify();
+  lastBle = millis();
+}
+
+void setupBle() {
+  BLEDevice::init("WAVEX-Panel");
+  BLEDevice::setMTU(517);
+  BLEServer *srv = BLEDevice::createServer();
+  srv->setCallbacks(new SrvCb());
+  BLEService *svc = srv->createService(BLE_SVC);
+  chSt = svc->createCharacteristic(BLE_ST, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+  chSt->addDescriptor(new BLE2902());
+  chEv = svc->createCharacteristic(BLE_EV, BLECharacteristic::PROPERTY_READ);
+  chEv->setCallbacks(new EvCb());
+  BLECharacteristic *chCmd = svc->createCharacteristic(BLE_CMD, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  chCmd->setCallbacks(new CmdCb());
+  svc->start();
+  setupOtaService(srv);
+  BLEAdvertising *adv = BLEDevice::getAdvertising();
+  adv->addServiceUUID(BLE_SVC);
+  adv->setScanResponse(true);
+  BLEDevice::startAdvertising();
+  bleUpdate(false);
+}
+
+const char *FW_NAME = "panel";
+const int FW_VER = 3;
+bool otaBlocked() { return armed; }
+
+// ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
+// Telefon uygulamasi yeni yazilimi Bluetooth ile gonderir; cihaz yazar ve yeniden baslar.
+// Servis  b6a10010-5e7d-4a6f-9c2e-57415645584e
+//   KONTROL b6a10011-... (write + notify): "INFO" -> "INFO <ad> <surum> <mtu>"
+//                                           "BEGIN <bayt>" -> "OK" | "ERR <neden>"
+//                                           "END" -> "DONE" (sonra yeniden baslar) | "ERR <neden>"
+//                                           "ABORT" -> "ABORTED"
+//                                           ilerleme: "ACK <yazilan bayt>" (her 4096 baytta bir ve sonda)
+//   VERI    b6a10012-... (write / write without response): yazilim parcalari
+// Guncelleme yarida kalirsa eski yazilim calismaya devam eder (iki yazilim alani).
+#include <Update.h>
+#define OTA_SVC  "b6a10010-5e7d-4a6f-9c2e-57415645584e"
+#define OTA_CTRL "b6a10011-5e7d-4a6f-9c2e-57415645584e"
+#define OTA_DATA "b6a10012-5e7d-4a6f-9c2e-57415645584e"
+
+BLEServer *otaServer = nullptr;
+BLECharacteristic *otaCtrl = nullptr;
+volatile int otaReq = 0;            // 1 BEGIN, 2 END, 3 ABORT, 4 INFO
+volatile uint32_t otaReqSize = 0;
+bool otaActive = false;
+uint32_t otaSize = 0, otaWritten = 0, otaLastAck = 0;
+unsigned long otaLastData = 0;
+
+const int OTA_BUF = 16384;
+uint8_t otaBuf[OTA_BUF];
+volatile int obHead = 0, obTail = 0;
+volatile bool obOverflow = false;
+portMUX_TYPE obMux = portMUX_INITIALIZER_UNLOCKED;
+
+void otaNotify(const String &s) {
+  if (!otaCtrl) return;
+  otaCtrl->setValue((uint8_t *)s.c_str(), s.length());
+  otaCtrl->notify();
+}
+
+class OtaCtrlCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    String s = String(v.c_str());
+    s.trim();
+    if (s == "INFO") otaReq = 4;
+    else if (s.startsWith("BEGIN ")) { otaReqSize = (uint32_t)s.substring(6).toInt(); otaReq = 1; }
+    else if (s == "END") otaReq = 2;
+    else if (s == "ABORT") otaReq = 3;
+  }
+};
+
+class OtaDataCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    const uint8_t *d = (const uint8_t *)v.c_str();
+    int n = v.length();
+    portENTER_CRITICAL(&obMux);
+    for (int i = 0; i < n; i++) {
+      int nx = (obHead + 1) % OTA_BUF;
+      if (nx == obTail) { obOverflow = true; break; }
+      otaBuf[obHead] = d[i];
+      obHead = nx;
+    }
+    portEXIT_CRITICAL(&obMux);
+    otaLastData = millis();
+  }
+};
+
+void setupOtaService(BLEServer *srv) {
+  otaServer = srv;
+  BLEService *svc = srv->createService(OTA_SVC);
+  otaCtrl = svc->createCharacteristic(OTA_CTRL, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
+  otaCtrl->addDescriptor(new BLE2902());
+  otaCtrl->setCallbacks(new OtaCtrlCb());
+  BLECharacteristic *dat = svc->createCharacteristic(OTA_DATA, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  dat->setCallbacks(new OtaDataCb());
+  svc->start();
+  BLEDevice::getAdvertising()->addServiceUUID(OTA_SVC);
+}
+
+void otaStop(const char *why) {
+  if (otaActive) Update.abort();
+  otaActive = false;
+  Serial.printf("Guncelleme durdu: %s\n", why);
+}
+
+int otaPercent() { return otaSize ? (int)((uint64_t)otaWritten * 100 / otaSize) : 0; }
+
+void handleOta() {
+  if (otaReq == 4) {
+    otaReq = 0;
+    uint16_t mtu = 23;
+    if (otaServer) mtu = otaServer->getPeerMTU(otaServer->getConnId());
+    otaNotify(String("INFO ") + FW_NAME + " " + FW_VER + " " + mtu);
+  }
+  if (otaReq == 1) {
+    otaReq = 0;
+    if (otaBlocked()) {
+      otaNotify("ERR korumaacik");
+    } else {
+      if (otaActive) Update.abort();
+      portENTER_CRITICAL(&obMux);
+      obHead = obTail = 0;
+      obOverflow = false;
+      portEXIT_CRITICAL(&obMux);
+      otaSize = otaReqSize;
+      otaWritten = 0;
+      otaLastAck = 0;
+      if (otaSize > 0 && Update.begin(otaSize)) {
+        otaActive = true;
+        otaLastData = millis();
+        Serial.printf("Guncelleme basladi: %lu bayt\n", (unsigned long)otaSize);
+        otaNotify("OK");
+      } else {
+        otaNotify("ERR yer");
+      }
+    }
+  }
+  if (otaReq == 3) {
+    otaReq = 0;
+    otaStop("iptal");
+    otaNotify("ABORTED");
+  }
+  if (!otaActive) return;
+
+  if (obOverflow) {
+    otaStop("tampon tasti");
+    otaNotify("ERR tampon");
+    return;
+  }
+
+  // tampondaki veriyi flasha yaz
+  uint8_t tmp[1024];
+  int n = 0;
+  portENTER_CRITICAL(&obMux);
+  while (obTail != obHead && n < (int)sizeof(tmp)) {
+    tmp[n++] = otaBuf[obTail];
+    obTail = (obTail + 1) % OTA_BUF;
+  }
+  portEXIT_CRITICAL(&obMux);
+  if (n > 0) {
+    if (Update.write(tmp, n) != (size_t)n) {
+      otaStop("yazma hatasi");
+      otaNotify("ERR yazma");
+      return;
+    }
+    otaWritten += n;
+    if (otaWritten - otaLastAck >= 4096 || otaWritten >= otaSize) {
+      otaLastAck = otaWritten;
+      otaNotify(String("ACK ") + otaWritten);
+    }
+  }
+
+  if (otaReq == 2 && obTail == obHead) {
+    otaReq = 0;
+    if (otaWritten == otaSize && Update.end(true)) {
+      Serial.println("Guncelleme tamam, yeniden basliyor");
+      otaNotify("DONE");
+      delay(800);
+      ESP.restart();
+    } else {
+      otaStop("dogrulama hatasi");
+      otaNotify("ERR dogrulama");
+    }
+  }
+
+  if (millis() - otaLastData > 30000) {
+    otaStop("zaman asimi");
+  }
+}
+// ================= OTA SONU =================
+
+// ---- Isin ----
+void carrierDuty(int duty) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(TX_PIN, duty);
+#else
+  ledcWrite(TX_CH, duty);
+#endif
+}
+
+int readSunMv() {
+  long sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(SUN_PIN);
+  return (int)(sum / 16);
+}
+
+void handleCarrier() {
+  unsigned long nowUs = micros();
+  unsigned long limit = carrierOn ? BURST_US : GAP_US;
+  if (nowUs - burstEdge >= limit) {
+    burstEdge = nowUs;
+    carrierOn = !carrierOn;
+    carrierDuty(carrierOn ? curDuty : 0);
+  }
+}
+
+void startAlarm() {
+  alarmId++;
+  if (alarmId == 0) alarmId = 1;
+  alarmActive = true;
+  alarmEndAt = millis() + ALARM_HOLD_MS;
+  addEvent(E_ALARM);
+  Serial.printf(">>> ALARM #%u: isin kesildi\n", alarmId);
+  sendStatus();
+  bleUpdate(true);
+}
+
+void setDuty(int d) {
+  curDuty = d;
+  if (carrierOn) carrierDuty(curDuty);
+}
+
+void startAlignRound() {
+  lvlIdx = 0;
+  lvlStart = millis();
+  samples = 0;
+  lowSamples = 0;
+  setDuty(LEVEL_DUTY[0]);
+}
+
+// Koruma kapali: 5 kademe sirayla olculur
+void handleAlign() {
+  unsigned long el = millis() - lvlStart;
+  if (el >= LVL_SKIP_MS) {
+    samples++;
+    if (digitalRead(RX_PIN) == LOW) lowSamples++;
+  }
+  if (el < LVL_WIN_MS) return;
+
+  lvlResult[lvlIdx] = samples ? (int)((lowSamples * 100UL) / samples) : 0;
+  samples = 0;
+  lowSamples = 0;
+  lvlIdx++;
+  if (lvlIdx < NUM_LEVELS) {
+    lvlStart = millis();
+    setDuty(LEVEL_DUTY[lvlIdx]);
+    return;
+  }
+  // tur bitti
+  int run = 0;
+  while (run < NUM_LEVELS && lvlResult[run] >= FULL_MIN) run++;
+  int oldH = hiza;
+  bool oldOk = beamOk;
+  hiza = run;
+  lastPct = lvlResult[0];
+  beamOk = (hiza >= 1);
+  if (oldH != hiza || oldOk != beamOk) {
+    sendStatus();
+    bleUpdate(true);
+  }
+  startAlignRound();
+}
+
+// Koruma acik: tam guc, kesilme izleme
+void handleGuard() {
+  samples++;
+  if (digitalRead(RX_PIN) == LOW) lowSamples++;
+
+  if (millis() - winStart < WIN_MS) return;
+  winStart = millis();
+  int pct = samples ? (int)((lowSamples * 100UL) / samples) : 0;
+  samples = 0;
+  lowSamples = 0;
+  lastPct = pct;
+
+  bool wasOk = beamOk;
+  if (pct >= OK_MIN) beamOk = true;
+  else if (pct <= CUT_MAX) beamOk = false;
+
+  if (beamOk) cutCount = 0;
+  else cutCount++;
+
+  if (wasOk != beamOk) {
+    Serial.printf("Isin %s (alim %%%d)\n", beamOk ? "GELDI" : "KESILDI", pct);
+    sendStatus();
+    bleUpdate(true);
+  }
+
+  if (!beamOk && cutCount >= CUT_WINDOWS) {
+    if (!alarmActive) startAlarm();
+    alarmEndAt = millis() + ALARM_HOLD_MS;
+  }
+
+  if (alarmActive && beamOk && millis() > alarmEndAt) {
+    alarmActive = false;
+    addEvent(E_ALARMEND);
+    Serial.printf("Alarm #%u bitti (isin geri geldi)\n", alarmId);
+    sendStatus();
+    bleUpdate(true);
+  }
+}
+
+// result: 0 kapandi, 1 kuruldu, 2 kurulamadi, 3 kuruldu (hiza zayif)
+uint8_t applyCommand(uint8_t target, const char* from) {
+  uint8_t result;
+  if (target == 1) {
+    if (armed) {
+      result = 1;
+    } else if (hiza >= 1) {
+      armed = true;
+      armedAt = millis();
+      cutCount = 0;
+      setDuty(LEVEL_DUTY[0]);   // nobet tam guc
+      winStart = millis();
+      samples = 0;
+      lowSamples = 0;
+      beamOk = true;
+      result = (hiza >= 3) ? 1 : 3;
+      addEvent(E_ARM);
+      Serial.printf("KORUMA ACIK (%s)%s\n", from, result == 3 ? " - HIZA ZAYIF" : "");
+    } else {
+      result = 2;
+      addEvent(E_REFUSE);
+      Serial.printf("KURMA REDDEDILDI (%s): isin gorulmuyor\n", from);
+    }
+  } else {
+    if (armed) addEvent(E_DISARM);
+    armed = false;
+    alarmActive = false;
+    result = 0;
+    startAlignRound();
+    Serial.printf("KORUMA KAPALI (%s)\n", from);
+  }
+  prefs.putBool("armed", armed);
+  sendStatus();
+  bleUpdate(true);
+  return result;
+}
+
+void handleCommand() {
+  if (cmdPending) {
+    noInterrupts();
+    uint8_t target = cmdTarget;
+    uint16_t id = cmdId;
+    cmdPending = false;
+    interrupts();
+    if (haveLastCmd && id == lastCmdId) {
+      sendMsg(T_ACK, lastCmdResult, 0, id);   // tekrar gelen komut: ayni cevap
+    } else {
+      uint8_t r = applyCommand(target, "kumanda");
+      lastCmdId = id;
+      lastCmdResult = r;
+      haveLastCmd = true;
+      sendMsg(T_ACK, r, 0, id);
+    }
+  }
+  if (bleCmd >= 0) {
+    int c = bleCmd;
+    bleCmd = -1;
+    applyCommand((uint8_t)c, "telefon");
+  }
+}
+
+void handleKumanda() {
+  if (helloPending) {
+    noInterrupts();
+    uint8_t b = helloBat;
+    int r = helloRssi;
+    helloPending = false;
+    interrupts();
+    kBat = b;
+    kRssi = (int8_t)r;
+    kLastHello = millis();
+    if (!kLink) {
+      kLink = true;
+      addEvent(E_KBACK);
+      Serial.printf("Kumanda bagli (pil %%%u, sinyal %d dBm)\n", b, r);
+      bleUpdate(true);
+    }
+  }
+  if (kLink && millis() - kLastHello > KUMANDA_LOST_MS) {
+    kLink = false;
+    addEvent(E_KLOST);
+    Serial.println("Kumanda baglantisi koptu");
+    bleUpdate(true);
+  }
+}
+
+void handleLed() {
+  if (otaActive) { digitalWrite(LED_PIN, (millis() % 100) < 50 ? HIGH : LOW); return; }
+  if (alarmActive) digitalWrite(LED_PIN, (millis() % 200) < 100 ? HIGH : LOW);
+  else if (armed) digitalWrite(LED_PIN, HIGH);
+  else if (hiza >= 3) digitalWrite(LED_PIN, HIGH);
+  else if (hiza >= 1) digitalWrite(LED_PIN, (millis() % 1000) < 500 ? HIGH : LOW);
+  else digitalWrite(LED_PIN, LOW);
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  pinMode(RX_PIN, INPUT);
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+  analogSetPinAttenuation(SUN_PIN, ADC_11db);
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(TX_PIN, CARRIER_HZ, PWM_BITS);
+#else
+  ledcSetup(TX_CH, CARRIER_HZ, PWM_BITS);
+  ledcAttachPin(TX_PIN, TX_CH);
+#endif
+  carrierDuty(0);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("HATA: ESP-NOW baslatilamadi");
+    while (true) { digitalWrite(LED_PIN, !digitalRead(LED_PIN)); delay(100); }
+  }
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BCAST, 6);
+  peer.channel = CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+  esp_now_register_recv_cb(onRecv);
+
+  setupBle();
+  addEvent(E_BOOT);
+  prefs.begin("wavex", false);
+
+  Serial.println();
+  Serial.printf("WAVEX Panel v%d basladi.\n", FW_VER);
+  Serial.println("Bluetooth adi: WAVEX-Panel");
+  burstEdge = micros();
+  winStart = millis();
+  startAlignRound();
+
+  // Elektrik kesilmeden once koruma aciksa, acik olarak devam et
+  if (prefs.getBool("armed", false)) {
+    armed = true;
+    armedAt = millis();
+    setDuty(LEVEL_DUTY[0]);
+    hiza = 1;
+    beamOk = true;
+    cutCount = 0;
+    addEvent(E_ARM);
+    Serial.println("Elektrik geri geldi: KORUMA ACIK olarak devam ediyor");
+  }
+}
+
+void loop() {
+  handleCarrier();
+  if (armed) handleGuard();
+  else handleAlign();
+  handleCommand();
+  handleKumanda();
+  handleOta();
+
+  unsigned long period = alarmActive ? STATUS_ALARM_MS : STATUS_MS;
+  if (millis() - lastStatus >= period) sendStatus();
+  if (millis() - lastBle >= BLE_MS) bleUpdate(true);
+
+  if (millis() - lastReport >= REPORT_MS) {
+    lastReport = millis();
+    Serial.printf("Durum: koruma %s | isin %s | hiza %d/5 (K1-K5: %d %d %d %d %d) | alarm %s | kumanda %s | telefon %s | gunes %d mV\n",
+                  armed ? "ACIK" : "KAPALI", beamOk ? "VAR" : "YOK", hiza,
+                  lvlResult[0], lvlResult[1], lvlResult[2], lvlResult[3], lvlResult[4],
+                  alarmActive ? "VAR" : "yok", kLink ? "bagli" : "yok", bleConnected ? "bagli" : "yok", readSunMv());
+  }
+
+  handleLed();
+}
