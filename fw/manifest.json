@@ -5,8 +5,8 @@
   "note": "Ortak susturma, daha dogru hizalama"
  },
  "kumanda": {
-  "ver": 18,
+  "ver": 19,
   "file": "fw/kumanda.bin",
-  "note": "Hiza cubuklari, kopma nedeni, telefondan guncelleme"
+  "note": "Ortak susturma"
  }
 }
