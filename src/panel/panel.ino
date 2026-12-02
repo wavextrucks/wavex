@@ -1,5 +1,7 @@
-// GUNCELLEME NOTU: Ortak susturma, daha dogru hizalama
-// WAVEX Panel v4 = v3 + ortak susturma + daha dogru hizalama olcumu
+// GUNCELLEME NOTU: Sustur alarm bittikten sonra da calisir, alarm numarasi hafizada
+// WAVEX Panel v5 = v4 + susturma alarm bittikten sonra da calisir (sustur komutu kumandaya da iletilir),
+//   alarm numarasi hafizada tutulur (yeniden baslayinca sifirlanmaz).
+// (v4 aciklamasi:) WAVEX Panel v4 = v3 + ortak susturma + daha dogru hizalama olcumu
 //   Alarm telefondan ("SILENCE") ya da kumandadan (T_SILENCE) susturulunca panel bunu herkese bildirir,
 //   telefon ve kumanda birlikte susar. Koruma acik kalir; yeni bir kesilme yeni alarm olur.
 //   Hizalama: kademe basina olcum 0,15 sn -> 0,30 sn (alici zayif kademede oturabilsin).
@@ -206,7 +208,7 @@ void sendMsg(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
 }
 
 void sendStatus() {
-  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2) | ((alarmActive && alarmSilenced) ? 32 : 0);
+  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2) | ((alarmId && alarmSilenced) ? 32 : 0);
   sendMsg(T_STATUS, armed ? 1 : 0, flags, alarmId);
   lastStatus = millis();
 }
@@ -268,7 +270,7 @@ class EvCb : public BLECharacteristicCallbacks {
 void fillBleStatus(uint8_t *b) {
   uint32_t age = armed ? (millis() - armedAt) / 1000 : 0;
   b[0] = 1;
-  b[1] = (armed ? 1 : 0) | (alarmActive ? 2 : 0) | (kLink ? 4 : 0) | ((alarmActive && alarmSilenced) ? 8 : 0);
+  b[1] = (armed ? 1 : 0) | (alarmActive ? 2 : 0) | (kLink ? 4 : 0) | ((alarmId && alarmSilenced) ? 8 : 0);
   b[2] = 1;                              // test panelinde 1 isin
   b[3] = (uint8_t)hiza;
   b[4] = 0;
@@ -316,7 +318,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 4;
+const int FW_VER = 5;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -515,6 +517,7 @@ void handleCarrier() {
 void startAlarm() {
   alarmId++;
   if (alarmId == 0) alarmId = 1;
+  prefs.putUShort("alarmId", alarmId);
   alarmActive = true;
   alarmSilenced = false;
   alarmEndAt = millis() + ALARM_HOLD_MS;
@@ -646,11 +649,15 @@ uint8_t applyCommand(uint8_t target, const char* from) {
   return result;
 }
 
+// Susturma: alarm bitmis olsa bile son alarm icin gecerli; kumandaya da dogrudan iletilir
 void silenceAlarm(uint16_t id, const char* from) {
-  if (!alarmActive || alarmSilenced || id != alarmId) return;
-  alarmSilenced = true;
-  addEvent(E_SILENCE);
-  Serial.printf("Alarm #%u susturuldu (%s)\n", alarmId, from);
+  if (alarmId == 0 || id != alarmId) return;
+  if (!alarmSilenced) {
+    alarmSilenced = true;
+    addEvent(E_SILENCE);
+    Serial.printf("Alarm #%u susturuldu (%s)\n", alarmId, from);
+  }
+  for (int i = 0; i < 3; i++) { sendMsg(T_SILENCE, 0, 0, alarmId); delay(15); }
   sendStatus();
   bleUpdate(true);
 }
@@ -755,6 +762,8 @@ void setup() {
   setupBle();
   addEvent(E_BOOT);
   prefs.begin("wavex", false);
+  alarmId = prefs.getUShort("alarmId", 0);
+  alarmSilenced = true;          // acilista eski alarm susturulmus sayilir
 
   Serial.println();
   Serial.printf("WAVEX Panel v%d basladi.\n", FW_VER);
