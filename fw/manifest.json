@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 6,
+  "ver": 7,
   "file": "fw/panel.bin",
-  "note": "Yanlis alarm duzeltmesi (donanim zamanlamali isin), nobet gucu hizaya gore"
+  "note": "Arac plakasi artik panelde saklanir (uygulama her acilista panelden okur)"
  },
  "kumanda": {
   "ver": 20,
