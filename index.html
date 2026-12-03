@@ -253,10 +253,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.4.6';
-const NEWS=['Açılışta WAVEX karşılama ekranı: baykuş başını 180° arkaya çevirip geri döner, etrafında aşağıdan yukarı dönen 3 yeşil halka, arkada kırmızı-mavi ışık ambiyansı, “Her zaman güvende”. Ekrana dokununca hemen geçer.',
-            'Sistem kuruluyken sensörlerde eski hiza yerine canlı “Işın var / yok” görünür.',
-            'Yazılım güncelleme bölümünde kumandaya bağlanınca düğme “Bağlı” olur; dokununca bağlantı kesilir.'];
+const APP_VER='1.4.7';
+const NEWS=['Geçmiş: Panel v6 ile her alarmın yanında o anki ışın alımı (%) ve nöbet kademesi (K) görünür; yanlış alarmların nedenini bulmak için.',
+            'Karşılama ekranı: baykuş başını 180° arkaya çevirip geri döner, etrafında yeşil halkalar. Ekrana dokununca hemen geçer.'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
@@ -387,7 +386,7 @@ function renderHiza(){
 function renderHist(){
   if(!events.length){$('hist').innerHTML='<div class="empty">Henüz olay yok</div>';return;}
   $('hist').innerHTML=events.map(e=>{const [t,c]=EV[e.t]||[e.t,'m'];const d=new Date(e.at);
-    return `<div class="ev"><time>${hhmm(d)}</time><div><b class="${c}">${esc(t)}</b><span>${esc(EVsub[e.t]||d.toLocaleDateString('tr-TR'))}</span></div></div>`}).join('');
+    return `<div class="ev"><time>${hhmm(d)}</time><div><b class="${c}">${esc(t)}</b><span>${esc((EVsub[e.t]||d.toLocaleDateString('tr-TR'))+(e.t==='alarm'&&e.p!=null?` · alım %${e.p}`+(e.k?` · nöbet K${e.k}`:''):''))}</span></div></div>`}).join('');
 }
 
 /* ---------- status parsing ---------- */
@@ -501,7 +500,7 @@ async function linkUp(){
 }
 async function readEvents(){
   if(!chEv)return;
-  try{const v=await gatt(()=>chEv.readValue());const now=Date.now();events=(JSON.parse(new TextDecoder().decode(v))||[]).map(e=>({t:e.t,at:now-(e.age||0)*1000}));renderHist();}catch(e){}
+  try{const v=await gatt(()=>chEv.readValue());const now=Date.now();events=(JSON.parse(new TextDecoder().decode(v))||[]).map(e=>({t:e.t,at:now-(e.age||0)*1000,p:e.p,k:e.k}));renderHist();}catch(e){}
 }
 function onDisc(){
   const wasArmed=!!(S&&S.armed);
