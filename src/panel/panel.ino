@@ -1,4 +1,5 @@
-// GUNCELLEME NOTU: Yanlis alarm duzeltmesi (donanim zamanlamali isin), nobet gucu hizaya gore
+// GUNCELLEME NOTU: Arac plakasi artik panelde saklanir (uygulama her acilista panelden okur)
+// WAVEX Panel v7 = v6 + arac plakasi panel hafizasinda (BLE PLAKA b6a10005, uygulama okur/yazar).
 // WAVEX Panel v6 = v5 + isin darbeleri donanimla (RMT) uretilir, alici donanim zamanlayicisiyla okunur.
 //   Telefon baglanirken / panel mesgulken olusan yanlis alarmlar icin. Eksik olcum penceresi karar vermez.
 //   Nobet gucu: hizalamada olculen en zayif TAM kademeden bir ust kademe (eskiden hep tam guc K1).
@@ -44,6 +45,7 @@
 // Bluetooth (BLE) - uygulama ile ayni:
 //   Servis b6a10001-5e7d-4a6f-9c2e-57415645584e, ad "WAVEX-Panel"
 //   DURUM  b6a10002-... (read+notify) 16 bayt | OLAYLAR b6a10003-... (read) JSON | KOMUT b6a10004-... (write) "ARM"/"DISARM"
+//   PLAKA  b6a10005-... (read+write) metin, en fazla 16 bayt, panel hafizasinda saklanir
 // Seri ekran: 115200 baud.
 
 #include <WiFi.h>
@@ -89,6 +91,7 @@ struct __attribute__((packed)) Msg {
 #define BLE_ST  "b6a10002-5e7d-4a6f-9c2e-57415645584e"
 #define BLE_EV  "b6a10003-5e7d-4a6f-9c2e-57415645584e"
 #define BLE_CMD "b6a10004-5e7d-4a6f-9c2e-57415645584e"
+#define BLE_PL  "b6a10005-5e7d-4a6f-9c2e-57415645584e"
 
 // ---- Isin ayarlari ----
 const unsigned long BURST_US = 500;
@@ -173,7 +176,10 @@ Preferences prefs;
 // Bluetooth'tan gelen komut
 volatile int bleCmd = -1;          // -1 yok, 0 kapat, 1 kur, 2 sustur
 bool bleConnected = false;
-BLECharacteristic *chSt = nullptr, *chEv = nullptr;
+BLECharacteristic *chSt = nullptr, *chEv = nullptr, *chPl = nullptr;
+String plate = "";
+volatile bool platePending = false;
+String plateNew = "";
 
 // ---- Olay kaydi ----
 const int EV_MAX = 20;
@@ -286,6 +292,17 @@ class CmdCb : public BLECharacteristicCallbacks {
   }
 };
 
+class PlCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    String s = String(v.c_str());
+    s.trim();
+    if (s.length() > 16) s = s.substring(0, 16);
+    plateNew = s;
+    platePending = true;          // hafizaya yazma loop() icinde yapilir
+  }
+};
+
 class EvCb : public BLECharacteristicCallbacks {
   void onRead(BLECharacteristic *c) {
     String j = eventsJson();
@@ -334,6 +351,8 @@ void setupBle() {
   chEv->setCallbacks(new EvCb());
   BLECharacteristic *chCmd = svc->createCharacteristic(BLE_CMD, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
   chCmd->setCallbacks(new CmdCb());
+  chPl = svc->createCharacteristic(BLE_PL, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE);
+  chPl->setCallbacks(new PlCb());
   svc->start();
   setupOtaService(srv);
   BLEAdvertising *adv = BLEDevice::getAdvertising();
@@ -344,7 +363,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 6;
+const int FW_VER = 7;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -795,6 +814,8 @@ void setup() {
   addEvent(E_BOOT);
   prefs.begin("wavex", false);
   alarmId = prefs.getUShort("alarmId", 0);
+  plate = prefs.getString("plate", "");
+  if (chPl) chPl->setValue((uint8_t *)plate.c_str(), plate.length());
   alarmSilenced = true;          // acilista eski alarm susturulmus sayilir
 
   Serial.println();
@@ -820,12 +841,24 @@ void setup() {
   }
 }
 
+void handlePlate() {
+  if (!platePending) return;
+  platePending = false;
+  String s = plateNew;
+  if (s == plate) return;
+  plate = s;
+  prefs.putString("plate", plate);
+  if (chPl) chPl->setValue((uint8_t *)plate.c_str(), plate.length());
+  Serial.printf("Plaka kaydedildi: %s\n", plate.c_str());
+}
+
 void loop() {
   if (armed) handleGuard();
   else handleAlign();
   handleCommand();
   handleKumanda();
   handleOta();
+  handlePlate();
 
   unsigned long period = alarmActive ? STATUS_ALARM_MS : STATUS_MS;
   if (millis() - lastStatus >= period) sendStatus();
