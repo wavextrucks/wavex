@@ -245,9 +245,10 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.3';
-const NEWS=['Geçmiş: Panel v6 ile her alarmın yanında o anki ışın alımı (%) ve nöbet kademesi (K) görünür; yanlış alarmların nedenini bulmak için.',
-            'Yeni karşılama ekranı: turuncu gözlü baykuş, dönen hedef halkaları ve tarama çizgisi. “Trailer Security Systems.” Ekrana dokununca hemen geçer.'];
+const APP_VER='1.5.4';
+const NEWS=['Geçmiş düzeltmesi: kayıt sayısı artınca liste boş görünüyordu; artık en yeni kayıtlar her zaman gösterilir.',
+            'Panel güncellemesi bitince “Panele bağlan” düğmesinin takılması giderildi.',
+            'Karşılama ekranı: TRAILER SECURITY SYSTEMS.'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
@@ -450,7 +451,9 @@ makeSlider($('silSlide'),()=>true,silenceNow);
 
 /* ---------- Bluetooth islem sirasi (Android ayni anda tek islem kabul eder) ---------- */
 let gq=Promise.resolve();
-function gatt(fn){const p=gq.then(fn,fn);gq=p.catch(()=>{});return p;}
+const tmo=(pr,ms)=>Promise.race([pr,new Promise((_,r)=>setTimeout(()=>r(new Error('zaman aşımı')),ms))]);
+function gatt(fn){const run=()=>tmo(Promise.resolve().then(fn),10000);const p=gq.then(run,run);gq=p.catch(()=>{});return p;}
+function parseEvents(txt){try{return JSON.parse(txt)||[]}catch(e){const i=txt.lastIndexOf('}');if(i>0){try{return JSON.parse(txt.slice(0,i+1)+']')||[]}catch(e2){}}return []}}
 /* ---------- commands ---------- */
 async function sendCmd(c){
   if(demo){demoCmd(c);return;}
@@ -492,9 +495,9 @@ async function linkUp(){
 }
 async function readEvents(){
   if(!chEv)return;
-  try{const v=await gatt(()=>chEv.readValue());const now=Date.now();events=(JSON.parse(new TextDecoder().decode(v))||[]).map(e=>({t:e.t,at:now-(e.age||0)*1000,p:e.p,k:e.k}));renderHist();}catch(e){}
+  try{const v=await gatt(()=>chEv.readValue());const now=Date.now();events=parseEvents(new TextDecoder().decode(v)).map(e=>({t:e.t,at:now-(e.age||0)*1000,p:e.p,k:e.k}));renderHist();}catch(e){}
 }
-function onDisc(){
+function onDisc(){gq=Promise.resolve();
   const wasArmed=!!(S&&S.armed);
   connected=false;chCmd=null;chEv=null;render();
   if(wasArmed){linkWarn=true;startAlarm('BAĞLANTI KOPTU','Panel güç kaybı ya da menzil dışı',true);}
