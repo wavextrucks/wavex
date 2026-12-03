@@ -241,12 +241,14 @@ to{color:#1a0002;filter:none}}
         alarmEnd (alarm bitti), kLost (kumanda koptu), kBack (kumanda geri geldi), boot (panel acildi)
      age: olaydan bu yana gecen saniye
    KOMUT    : b6a10004-...  (write) metin: "ARM" | "DISARM"
+   PLAKA    : b6a10005-...  (read+write) metin, panel hafizasinda saklanir (panel v7+)
 */
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
-      CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
+      CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.4';
-const NEWS=['Geçmiş düzeltmesi: kayıt sayısı artınca liste boş görünüyordu; artık en yeni kayıtlar her zaman gösterilir.',
+const APP_VER='1.5.5';
+const NEWS=['Plaka artık panelin kendisinde saklanır: bir kez yaz, panele her bağlanışta kendiliğinden gelir (panel yazılımı v7 gerekir).',
+            'Geçmiş düzeltmesi: kayıt sayısı artınca liste boş görünüyordu; artık en yeni kayıtlar her zaman gösterilir.',
             'Panel güncellemesi bitince “Panele bağlan” düğmesinin takılması giderildi.',
             'Karşılama ekranı: TRAILER SECURITY SYSTEMS.'];
 const $=id=>document.getElementById(id);
@@ -254,7 +256,8 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
              set(k,v){try{localStorage.setItem('wavex_'+k,JSON.stringify(v))}catch(e){}}};
 
-let S=null, events=[], connected=false, demo=false, dev=null, chCmd=null, chEv=null;
+let S=null, events=[], connected=false, demo=false, dev=null, chCmd=null, chEv=null, chPl=null;
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
 let lastAlarmSeen=store.get('lastAlarm',0), audioCtx=null, alarmTimer=null, armedAtMs=0, demoTimer=null, lastEvCount=-1;
 const EV={arm:['Koruma açıldı','g'],disarm:['Koruma kapandı','m'],refuse:['Kurulamadı','a'],alarm:['ALARM — ışın kesildi','r'],
           alarmEnd:['Alarm bitti, ışın geri geldi','m'],silence:['Alarm susturuldu','m'],kLost:['Kumanda bağlantısı koptu','a'],kBack:['Kumanda yeniden bağlandı','g'],boot:['Panel açıldı','m']};
@@ -271,7 +274,24 @@ document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()
 $('optPlate').value=store.get('plate','');
 $('optSound').checked=store.get('sound',true);
 $('optVib').checked=store.get('vib',true);
-$('optPlate').addEventListener('input',e=>{store.set('plate',e.target.value.trim());renderConn()});
+$('optPlate').addEventListener('input',e=>{store.set('plate',e.target.value.trim());store.set('plateDirty',true);renderConn()});
+$('optPlate').addEventListener('change',()=>plateToPanel());
+async function plateToPanel(){
+  if(!chPl)return;
+  const p=store.get('plate','').slice(0,16);
+  try{await gatt(()=>chPl.writeValue(new TextEncoder().encode(p)));store.set('plateDirty',false);}catch(e){}
+}
+async function plateSync(s){
+  chPl=null;
+  try{chPl=await s.getCharacteristic(CH_PL);}catch(e){return;}   // eski panel yazilimi: plaka yalniz telefonda
+  try{
+    const pp=new TextDecoder().decode(await gatt(()=>chPl.readValue())).trim();
+    const loc=store.get('plate','');
+    if(store.get('plateDirty',false)&&loc!==pp){await plateToPanel();return;}   // baglanti yokken degistirildi: telefondaki yeni plaka panele gider
+    if(pp){store.set('plate',pp);store.set('plateDirty',false);if(document.activeElement!==$('optPlate'))$('optPlate').value=pp;renderConn();}
+    else if(loc)await plateToPanel();
+  }catch(e){}
+}
 $('optSound').addEventListener('change',e=>store.set('sound',e.target.checked));
 $('optVib').addEventListener('change',e=>store.set('vib',e.target.checked));
 
@@ -491,6 +511,7 @@ async function linkUp(){
   await gatt(()=>st.startNotifications());
   stopDemo();connected=true;lastEvCount=-1;
   applyStatus(await gatt(()=>st.readValue()));
+  await plateSync(s);
   panelSrv=srv;await panelOtaTry();
 }
 async function readEvents(){
@@ -499,7 +520,7 @@ async function readEvents(){
 }
 function onDisc(){gq=Promise.resolve();
   const wasArmed=!!(S&&S.armed);
-  connected=false;chCmd=null;chEv=null;render();
+  connected=false;chCmd=null;chEv=null;chPl=null;render();
   if(wasArmed){linkWarn=true;startAlarm('BAĞLANTI KOPTU','Panel güç kaybı ya da menzil dışı',true);}
   $('connTxt').textContent='Yeniden bağlanıyor…';
   let n=0;const tryIt=async()=>{n++;try{await linkUp();}catch(e){if(n<20)setTimeout(tryIt,3000);else{S=null;render();}}};
