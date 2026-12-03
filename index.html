@@ -120,24 +120,30 @@ to{color:#1a0002;filter:none}}
 .btn.sm{padding:10px 14px;min-height:44px;font-size:15px}
 .banner.upd-b{background:#10233f;color:#cfe0ff;border-color:#1f4170;cursor:pointer}
 #splash{position:fixed;inset:0;z-index:200;background:#03050a;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
-#splash .vwrap{position:relative;width:min(100vw,64vh);aspect-ratio:1;-webkit-mask-image:linear-gradient(transparent 0,#000 7%,#000 90%,transparent 100%);mask-image:linear-gradient(transparent 0,#000 7%,#000 90%,transparent 100%);animation:spZoom 8.6s cubic-bezier(.3,0,.2,1) forwards}
-#splash video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#03050a}
-#splash .eye{position:absolute;top:23.4%;width:9%;aspect-ratio:1;margin:-4.5% 0 0 -4.5%;border-radius:50%;background:radial-gradient(circle,rgba(255,170,60,.55) 0,rgba(255,140,30,.18) 45%,transparent 70%);mix-blend-mode:screen;opacity:0;animation:spFade 1.2s ease 4.8s forwards,spGlow 2s ease-in-out 6s infinite alternate}
-#splash .eye.l{left:44%}#splash .eye.r{left:62%}
-#splash .txt{margin-top:3vh;display:flex;flex-direction:column;align-items:center;position:relative}
-#splash .word{color:#eef0f3;font:600 clamp(34px,11vw,48px)/1 Georgia,'Times New Roman',serif;letter-spacing:.32em;padding-left:.32em;opacity:0;filter:blur(8px);animation:spFocus 1.4s ease 5s forwards}
-#splash .slogan{margin-top:14px;color:#d9dce1;font:600 clamp(12px,3.8vw,15px)/1 Inter,system-ui,sans-serif;letter-spacing:.34em;padding-left:.34em;opacity:0;animation:spFade 1.1s ease 5.8s forwards}
-#splash .slogan b{color:#f0a23a;font-weight:700}
-#splash .tag{margin-top:16px;color:#8d939b;font:italic 400 clamp(13px,3.8vw,15px)/1 Georgia,serif;letter-spacing:.06em;opacity:0;animation:spFade 1.2s ease 6.5s forwards}
+#splash .hero{position:relative;width:100%;height:46vh;overflow:hidden;-webkit-mask-image:linear-gradient(transparent 0,#000 10%,#000 75%,transparent 100%);mask-image:linear-gradient(transparent 0,#000 10%,#000 75%,transparent 100%);opacity:0;animation:spFade 1.2s ease .1s forwards}
+#splash .zoom{position:absolute;inset:0;transform-origin:62% 44%;animation:spZoom 7.5s cubic-bezier(.25,0,.2,1) forwards}
+#splash .zoom img{width:100%;height:100%;object-fit:cover;object-position:62% 44%;display:block}
+#splash .eye{position:absolute;top:44%;width:6vh;height:6vh;margin:-3vh 0 0 -3vh;border-radius:50%;background:radial-gradient(circle,rgba(255,120,30,.6) 0,rgba(255,90,20,.2) 45%,transparent 70%);mix-blend-mode:screen;opacity:0;animation:spFade 1s ease 1.6s forwards,spGlow 1.8s ease-in-out 2.6s infinite alternate}
+#splash .eye.l{left:calc(62% - 10.85vh)}#splash .eye.r{left:calc(62% + 4.5vh)}
+#splash .hud{position:absolute;left:52%;top:46%;width:40vh;height:40vh;margin:-20vh 0 0 -20vh;opacity:0;animation:spFade 1.4s ease .8s forwards}
+#splash .hud g{transform-origin:100px 100px;transform-box:view-box}
+#splash .hud .h1{animation:spSpin 14s linear infinite}#splash .hud .h2{animation:spSpin 9s linear infinite reverse}#splash .hud .h3{animation:spSpin 22s linear infinite}
+#splash .scan{position:absolute;left:0;right:0;height:2px;top:0;background:linear-gradient(90deg,transparent,rgba(255,130,40,.8),transparent);opacity:0;animation:spScan 2.4s ease-in-out 1s 2}
+#splash .txt{margin-top:1vh;display:flex;flex-direction:column;align-items:center;position:relative}
+#splash .word{color:#eef0f3;font:600 clamp(34px,11vw,48px)/1 Georgia,'Times New Roman',serif;letter-spacing:.32em;padding-left:.32em;opacity:0;filter:blur(8px);animation:spFocus 1.4s ease 2.4s forwards}
+#splash .slogan{margin-top:14px;color:#d9dce1;font:600 clamp(12px,3.8vw,15px)/1 Inter,system-ui,sans-serif;letter-spacing:.34em;padding-left:.34em;opacity:0;animation:spFade 1.1s ease 3.2s forwards}
+#splash .slogan b{color:#ff7a1a;font-weight:700}
+#splash .tag{margin-top:16px;color:#8d939b;font:italic 400 clamp(13px,3.8vw,15px)/1 Georgia,serif;letter-spacing:.06em;opacity:0;animation:spFade 1.2s ease 3.9s forwards}
 #splash.out{animation:spOut .9s ease forwards;pointer-events:none}
 @keyframes spFade{to{opacity:1}}@keyframes spFocus{to{opacity:1;filter:none}}@keyframes spOut{to{opacity:0;visibility:hidden}}
-@keyframes spZoom{0%{transform:scale(1)}50%{transform:scale(1)}100%{transform:scale(1.04)}}@keyframes spGlow{from{filter:brightness(.8)}to{filter:brightness(1.4)}}
+@keyframes spZoom{from{transform:scale(1.12)}to{transform:scale(1)}}@keyframes spGlow{from{filter:brightness(.7)}to{filter:brightness(1.5)}}@keyframes spSpin{to{transform:rotate(360deg)}}
+@keyframes spScan{0%{top:5%;opacity:0}15%{opacity:1}85%{opacity:1}100%{top:90%;opacity:0}}
 @media (prefers-reduced-motion:reduce){#alarm .owl,#alarm h1{animation:none}#splash *{animation:none!important;opacity:1!important;filter:none!important;transform:none!important}}
 :focus-visible{outline:3px solid var(--blu);outline-offset:2px}
 </style>
 </head>
 <body>
-<div id="splash" role="img" aria-label="WAVEX – her zaman güvende"><div class="vwrap"><video id="spVid" src="splash.mp4?v=151" poster="poster.jpg?v=151" muted playsinline autoplay preload="auto"></video><i class="eye l"></i><i class="eye r"></i></div>
+<div id="splash" role="img" aria-label="WAVEX – her zaman güvende"><div class="hero"><div class="zoom"><img src="splash.jpg?v=152" alt=""><i class="eye l"></i><i class="eye r"></i></div><svg class="hud" viewBox="0 0 200 200" aria-hidden="true" fill="none" stroke-linecap="round"><g class="h1"><circle cx="100" cy="100" r="92" stroke="#ff7a1a" stroke-width=".8" stroke-dasharray="40 14 6 14" opacity=".7"/></g><g class="h2"><circle cx="100" cy="100" r="80" stroke="#ff9a3c" stroke-width="2" stroke-dasharray="70 180" opacity=".55"/><circle cx="100" cy="100" r="80" stroke="#ff9a3c" stroke-width="2" stroke-dasharray="20 230" stroke-dashoffset="-125" opacity=".55"/></g><g class="h3"><circle cx="100" cy="100" r="97" stroke="#ff7a1a" stroke-width="3" stroke-dasharray="1 9" opacity=".5"/></g></svg><i class="scan"></i></div>
 <div class="txt"><div class="word">WAVEX</div><div class="slogan">HER ZAMAN <b>GÜVENDE</b></div><div class="tag">— Sen uyurken, o nöbette —</div></div></div>
 <div class="wrap" id="app">
   <header>
@@ -238,9 +244,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.1';
+const APP_VER='1.5.2';
 const NEWS=['Geçmiş: Panel v6 ile her alarmın yanında o anki ışın alımı (%) ve nöbet kademesi (K) görünür; yanlış alarmların nedenini bulmak için.',
-            'Yeni karşılama ekranı: karlı gecede sırtı dönük baykuş yavaşça başını çevirip sana bakar, gözleri parlar. “Sen uyurken, o nöbette.” Ekrana dokununca hemen geçer.'];
+            'Yeni karşılama ekranı: turuncu gözlü baykuş, dönen hedef halkaları ve tarama çizgisi. “Sen uyurken, o nöbette.” Ekrana dokununca hemen geçer.'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem('wavex_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
@@ -641,7 +647,7 @@ if(store.get('seenVer','')!==APP_VER){
 }
 $('newsOk').addEventListener('click',()=>{$('news').classList.remove('on');store.set('seenVer',APP_VER);});
 $('verTxt').textContent='Uygulama v'+APP_VER+' · panel bağlantısı Bluetooth (BLE)';
-(()=>{const sp=$('splash');if(!sp)return;const v=$('spVid');if(v){v.muted=true;const pl=v.play();if(pl&&pl.catch)pl.catch(()=>{});}const end=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),700);};const t=setTimeout(end,8800);sp.addEventListener('click',()=>{clearTimeout(t);end();});})();
+(()=>{const sp=$('splash');if(!sp)return;const end=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),700);};const t=setTimeout(end,6800);sp.addEventListener('click',()=>{clearTimeout(t);end();});})();
 
 render();
 }
