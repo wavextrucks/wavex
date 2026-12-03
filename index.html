@@ -91,8 +91,8 @@ input[type=text]{background:var(--card2);border:1px solid var(--line);color:var(
 input[type=checkbox]{width:26px;height:26px;accent-color:var(--grn)}
 /* tabs */
 nav{position:fixed;left:0;right:0;bottom:0;background:#121417;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
-nav .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
-nav button{background:none;border:0;color:var(--mut);font:500 14px Inter,sans-serif;padding:10px 0 12px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;min-height:64px}
+nav .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
+nav button{background:none;border:0;color:var(--mut);font:500 13px Inter,sans-serif;padding:10px 0 12px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;min-height:64px}
 nav button svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 nav button[aria-selected=true]{color:var(--ink);font-weight:700}
 .view{display:none}.view.on{display:block}
@@ -160,8 +160,6 @@ to{color:#1a0002;filter:none}}
     <div class="slide arm" id="armSlide"><div class="trail"></div><div class="lbl" id="armTxt">Sistemi kur <small>· kaydır</small></div><div class="knob" role="button" aria-label="Kaydırarak kur ya da kapat"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg></div></div>
     <h2>Sensörler</h2>
     <div class="grid2" id="sens"></div>
-    <h2>Piller</h2>
-    <div class="card" id="bats"></div>
     <p class="note" id="kLink"></p>
   </section>
 
@@ -191,7 +189,10 @@ to{color:#1a0002;filter:none}}
       <div class="row"><button class="btn ghost" id="testAlarm">Alarmı dene</button></div>
       <p class="note">Telefon ancak uygulama açıkken öter. Uyurken asıl uyandıran kumandadır; kumandayı yanında tut.</p>
     </div>
-    <h2>Araç</h2>
+  </section>
+
+  <section class="view" id="v-ayar">
+    <h2 style="margin-top:4px">Araç</h2>
     <div class="card">
       <label class="set">Plaka <input type="text" id="optPlate" maxlength="12" placeholder="34 ABC 123" autocomplete="off"></label>
     </div>
@@ -202,9 +203,9 @@ to{color:#1a0002;filter:none}}
       <div id="uProgWrap" hidden><div class="prog"><i id="uProg"></i></div><p class="note" id="uProgTxt"></p></div>
       <p class="note">Güncelleme sırasında telefonu cihazın yakınında tut ve uygulamayı kapatma. Yarıda kalırsa cihaz eski sürümle çalışmaya devam eder.</p>
     </div>
-    <h2>Panel</h2>
+    <h2>Panel bağlantısı</h2>
     <div class="card">
-      <div class="row" style="margin-top:0"><button class="btn" id="btnConn2">Panele bağlan</button><button class="btn ghost" id="btnDemo">Demo veri</button><button class="btn ghost" id="demoCut">Demo: ışını kes</button></div>
+      <div class="row" style="margin-top:0"><button class="btn" id="btnConn2">Panele bağlan</button><button class="btn ghost" id="demoCut">Demo: ışını kes</button></div>
       <p class="note" id="verTxt">Uygulama v1 · panel bağlantısı Bluetooth (BLE)</p>
     </div>
   </section>
@@ -224,6 +225,7 @@ to{color:#1a0002;filter:none}}
   <button role="tab" aria-selected="false" data-v="gecmis"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Geçmiş</button>
   <button role="tab" aria-selected="false" data-v="hiza"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Hizalama</button>
   <button role="tab" aria-selected="false" data-v="alarm"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 20a2 2 0 004 0"/></svg>Alarm</button>
+  <button role="tab" aria-selected="false" data-v="ayar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Ayarlar</button>
 </div></nav>
 
 <script>
@@ -246,8 +248,10 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.5';
-const NEWS=['Plaka artık panelin kendisinde saklanır: bir kez yaz, panele her bağlanışta kendiliğinden gelir (panel yazılımı v7 gerekir).',
+const APP_VER='1.5.6';
+const NEWS=['Yeni Ayarlar ekranı: plaka, panel bağlantısı ve panel/kumanda yazılım güncellemesi artık burada.',
+            'Durum ekranının altındaki pil kutusu ve Ayarlar’daki “Demo veri” düğmesi kaldırıldı.',
+            'Plaka artık panelin kendisinde saklanır: bir kez yaz, panele her bağlanışta kendiliğinden gelir (panel yazılımı v7 gerekir).',
             'Geçmiş düzeltmesi: kayıt sayısı artınca liste boş görünüyordu; artık en yeni kayıtlar her zaman gösterilir.',
             'Panel güncellemesi bitince “Panele bağlan” düğmesinin takılması giderildi.',
             'Karşılama ekranı: TRAILER SECURITY SYSTEMS.'];
@@ -321,7 +325,7 @@ function render(){
     $('hTitle').textContent='Panel bağlı değil';$('hSub').textContent='Üstteki “Bağlan” düğmesine bas';
     sl.classList.add('off');$('armTxt').innerHTML='Sistemi kur <small>· önce panele bağlan</small>';
     $('bsP').textContent='—';$('bsK').textContent='—';
-    $('sens').innerHTML='';$('bats').innerHTML='<div class="empty">Veri yok</div>';$('kLink').textContent='';
+    $('sens').innerHTML='';$('kLink').textContent='';
     renderHiza();renderHist();return;
   }
   sl.classList.remove('off');
@@ -338,7 +342,6 @@ function render(){
     if(v===255)return `<div class="bat"><span>${name}</span><div class="bar"></div><em class="m">—</em></div>`;
     const col=v>=50?'var(--grn)':v>=20?'var(--amb)':'var(--red)';
     return `<div class="bat"><span>${name}</span><div class="bar"><i style="width:${v}%;background:${col}"></i></div><em>%${v}</em></div>`};
-  $('bats').innerHTML=bat('Ana panel',S.pBat)+bat('Kumanda',S.kBat);
   $('kLink').textContent=S.kLink?('Kumanda panele bağlı'+(S.kRssi?` (sinyal ${S.kRssi} dBm)`:'')):'Kumanda panele bağlı değil';
   renderHiza();renderHist();
 }
@@ -528,7 +531,6 @@ function onDisc(){gq=Promise.resolve();
 }
 $('conn').addEventListener('click',()=>{if(!connected)connect()});
 $('btnConn2').addEventListener('click',()=>{if(!connected)connect()});
-$('btnDemo').addEventListener('click',()=>startDemo(''));
 
 /* ---------- demo ---------- */
 let D=null;
@@ -611,7 +613,7 @@ async function checkUpdate(which){
     el.textContent=`Sürüm v${o.ver} → yeni v${e.ver}: ${e.note||''}`;
     btn.hidden=false;btn.textContent='Güncelle';btn.classList.remove('ghost');
     const ban=$('updBan');ban.hidden=false;ban.innerHTML=`<b>${which==='panel'?'Panel':'Kumanda'} için yeni yazılım var (v${e.ver}).</b> Dokun, güncelle.`;
-    ban.onclick=()=>{document.querySelector('nav button[data-v=alarm]').click();};
+    ban.onclick=()=>{document.querySelector('nav button[data-v=ayar]').click();};
   }else{
     el.textContent=`Sürüm v${o.ver} · güncel`;
     if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlı';btn.classList.add('ghost');}
