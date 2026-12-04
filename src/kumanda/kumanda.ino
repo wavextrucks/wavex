@@ -1,4 +1,4 @@
-// GUNCELLEME NOTU: Kablosuz yayin gucu en yuksege sabitlendi, acilista guc degeri ekranda gosterilir
+// GUNCELLEME NOTU: Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)
 // WAVEX Kumanda v22 = v21 + sarjdayken ekranda "SARJ %xx" (tahmini: sarja baslarkenki yuzde + gecen sure,
 //   sarj sonunda 3,58 V ustunde %90'dan %100'e). Sarj disinda yuzde sadece azalir (gerilim oynamasi yuzdeyi artiramaz).
 //   Bluetooth verici gucu en yuksek (+9 dBm).
@@ -766,7 +766,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 23;
+const int FW_VER = 24;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1167,25 +1167,9 @@ void setup() {
   esp_now_register_recv_cb(onRecv);
   setupBle();
 
-  // Kablosuz yayin gucunu en yuksege sabitle (Bluetooth acildiktan sonra)
-  int8_t txOnce = 0, txSonra = 0;
-  esp_wifi_get_max_tx_power(&txOnce);
-  esp_wifi_set_max_tx_power(84);
-  esp_wifi_get_max_tx_power(&txSonra);
-  Serial.printf("ESP-NOW yayin gucu: once %.1f dBm, simdi %.1f dBm\n", txOnce / 4.0, txSonra / 4.0);
-  if (oledOk) {
-    oled.clearDisplay();
-    oled.setTextColor(SSD1306_WHITE);
-    oled.setTextSize(1);
-    oled.setCursor(0, 8);
-    oled.println("YAYIN GUCU");
-    oled.setCursor(0, 28);
-    oled.printf("ONCE : %.1f dBm", txOnce / 4.0);
-    oled.setCursor(0, 44);
-    oled.printf("SIMDI: %.1f dBm", txSonra / 4.0);
-    show();
-    delay(4000);
-  }
+  int8_t txGuc = 0;
+  esp_wifi_get_max_tx_power(&txGuc);
+  Serial.printf("ESP-NOW yayin gucu: %.1f dBm\n", txGuc / 4.0);
 
   bootAt = millis();
   lastActivity = millis();
