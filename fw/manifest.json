@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 7,
+  "ver": 8,
   "file": "fw/panel.bin",
-  "note": "Arac plakasi artik panelde saklanir (uygulama her acilista panelden okur)"
+  "note": "Bluetooth gucu en yuksege cikarildi, olay listesi Bluetooth sinirina sigdirildi"
  },
  "kumanda": {
   "ver": 21,
