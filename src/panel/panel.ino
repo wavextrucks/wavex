@@ -1,4 +1,4 @@
-// GUNCELLEME NOTU: Kablosuz yayin gucu en yuksege sabitlendi (sinyal teshisi)
+// GUNCELLEME NOTU: Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)
 // WAVEX Panel v8 = v7 + Bluetooth verici gucu en yuksek (+9 dBm, telefon baglantisi daha uzaktan) +
 //   olay listesi (OLAYLAR) 500 bayti gecmez: sigmayan en eski kayitlar gonderilmez (eskiden liste yarim gelip bos gorunuyordu).
 // WAVEX Panel v7 = v6 + arac plakasi panel hafizasinda (BLE PLAKA b6a10005, uygulama okur/yazar).
@@ -374,7 +374,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 9;
+const int FW_VER = 10;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -822,12 +822,9 @@ void setup() {
   esp_now_register_recv_cb(onRecv);
 
   setupBle();
-  // Kablosuz yayin gucunu en yuksege sabitle (Bluetooth acildiktan sonra)
-  int8_t txOnce = 0, txSonra = 0;
-  esp_wifi_get_max_tx_power(&txOnce);
-  esp_wifi_set_max_tx_power(84);
-  esp_wifi_get_max_tx_power(&txSonra);
-  Serial.printf("ESP-NOW yayin gucu: once %.1f dBm, simdi %.1f dBm\n", txOnce / 4.0, txSonra / 4.0);
+  int8_t txGuc = 0;
+  esp_wifi_get_max_tx_power(&txGuc);
+  Serial.printf("ESP-NOW yayin gucu: %.1f dBm\n", txGuc / 4.0);
   addEvent(E_BOOT);
   prefs.begin("wavex", false);
   alarmId = prefs.getUShort("alarmId", 0);
