@@ -1,12 +1,17 @@
 {
  "panel": {
-  "ver": 10,
+  "ver": 11,
   "file": "fw/panel.bin",
-  "note": "Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)"
+  "note": "Guncelleme sirasinda kumandaya haber verir (kumanda bip calmaz)"
  },
  "kumanda": {
-  "ver": 26,
+  "ver": 27,
   "file": "fw/kumanda.bin",
-  "note": "Pil yuzdesi duzeltildi (dususte takili kalmiyor, olcum kalibre edildi)"
+  "note": "Guncelleme sirasinda baglanti koptu bipi calmaz"
+ },
+ "kumandac6": {
+  "ver": 27,
+  "file": "fw/kumandac6.bin",
+  "note": "Yeni kumanda (XIAO ESP32-C6): INA219 ile pil yuzdesi, guncellemede baglanti bipi yok"
  }
 }
