@@ -27,6 +27,12 @@ jobs:
             arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir build/$d src/$d
             cp build/$d/$d.ino.bin fw/$d.bin
           done
+      - name: Derle (yeni kumanda, XIAO ESP32-C6)
+        # Hata verirse panel ve eski kumanda yine kaydedilir
+        continue-on-error: true
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32c6:PartitionScheme=min_spiffs,CDCOnBoot=cdc --output-dir build/kumandac6 src/kumandac6
+          cp build/kumandac6/kumandac6.ino.bin fw/kumandac6.bin
       - name: Surum listesini yaz
         run: python3 .github/manifest.py
       - name: Kaydet
