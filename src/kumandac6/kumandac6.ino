@@ -1,0 +1,1483 @@
+// GUNCELLEME NOTU: Yeni kumanda (XIAO ESP32-C6): INA219 ile pil yuzdesi, guncellemede baglanti bipi yok
+// ============================================================================================
+// WAVEX Kumanda C6 v27 = Kumanda v26'nin Seeed XIAO ESP32-C6 kartina uyarlanmis hali (yeni 3D baski kutu).
+//   Eski kumanda (klasik ESP32) src/kumanda klasorunde kalir; bu dosya sadece YENI kumanda icindir.
+//   Telefon uygulamasi cihazin adina bakar: eski kumanda "kumanda", yeni kumanda "kumandac6" der,
+//   boylece yanlis karta yanlis yazilim gitmez.
+//
+// Arduino IDE (ilk yukleme USB ile, MONTAJDAN ONCE, PIL BAGLI DEGILKEN):
+//   Kart: "ESP32C6 Dev Module"  (XIAO kart secimi degil: onda 1,9 MB'lik OTA bolumu yok)
+//   Partition Scheme: "Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)"
+//   USB CDC On Boot: "Enabled"  (seri ekran USB'den gelsin)
+//   Pil bagliyken XIAO'nun USB'sine kablo TAKILMAZ. Sonraki surumler telefondan (Bluetooth) gelir.
+//
+// XIAO ESP32-C6 baglantilari:
+//   D0 (GPIO0)  <- TP5000 CHRG ("sarj oluyor", LOW = sarjda)   arada 10 kOhm seri direnc
+//   D1 (GPIO1)  <- TP5000 STDBY ("doldu", LOW = dolu)          arada 10 kOhm seri direnc
+//   D2 (GPIO2)  -> buzzer modulu (S ucu)
+//   D3 (GPIO21) <- koruma butonu (WD12A 12 mm), butonun diger ucu GND
+//   D4 (GPIO22) =  SDA: OLED + INA219 ortak
+//   D5 (GPIO23) =  SCL: OLED + INA219 ortak
+//   3V3         -> OLED VCC, INA219 VCC, buzzer +
+//   5V bacagi   <- INA219 VIN- (pil -> guc butonu -> INA219 VIN+ -> VIN- -> 5V bacagi)
+//   BAT pedleri BOS (pil asla buraya baglanmaz)
+//   Anten: U.FL harici anten (yazilim GPIO3 = LOW, GPIO14 = HIGH ile harici antene gecer)
+//   Kart ustu sari LED (GPIO15) durum LED'i olarak kullanilir.
+//
+// Pil yuzdesi (INA219, 0,1 Ohm sont):
+//   Kumandanin cektigi akim saniye saniye toplanir, 2x2000 mAh (kullanilabilir 3800 mAh) uzerinden dusulur.
+//   Sarjda: TP5000 akimi (CHG_MA, pil testinde olculecek) eksi kumandanin akimi eklenir, en fazla %99.
+//   TP5000 "doldu" dediginde %100. Yuzde hafizaya yazilir, kapatip acinca kaldigi yerden devam eder.
+//   Kapaliyken sarj edildiyse (acilista gerilim kayittaki yuzdeden cok yuksekse) gerilime gore baslar.
+//   CHRG ve STDBY ikisi birden LOW okunursa (sarj karti beslemesiz) "pilde" sayilir.
+//
+// Baglanti uyarisi:
+//   Panel guncellenirken (panel v11+ durum mesajinda bildirir) ya da kumandanin kendisi guncellenirken
+//   baglanti kopsa da bip calmaz, ekranda "PANEL GUNCELLENIYOR" yazar. 2 dk icinde panel donmezse uyari calar.
+// ============================================================================================
+// (Asagidaki notlar eski kumandanin gecmisidir.)
+// WAVEX Kumanda v22 = v21 + sarjdayken ekranda "SARJ %xx" (tahmini: sarja baslarkenki yuzde + gecen sure,
+//   sarj sonunda 3,58 V ustunde %90'dan %100'e). Sarj disinda yuzde sadece azalir (gerilim oynamasi yuzdeyi artiramaz).
+//   Bluetooth verici gucu en yuksek (+9 dBm).
+// WAVEX Kumanda v21 = v20 + pil olcumu duzeltmesi: 64 okumanin ortasi + yavas ortalama, LiFePO4 egrisine gore yuzde,
+//   ekrandaki yuzde en az 3 puan degisince guncellenir (24-34 arasi oynama biter). Sarjdayken ekranda "SARJ".
+//   Pil %10 altinda: 4 kisa bip (10 dk'da bir), %5 altinda: 4 kisa bip (2 dk'da bir). Sarjdayken uyari yok.
+//   (Eski pil uyarisi 2 uzun bipti ve "koruma kapandi" sesiyle karisiyordu.)
+// WAVEX Kumanda v20 = v19 + panelden gelen susturma (T_SILENCE) her alarmi susturur; alarm bittikten sonra da.
+// (v19 aciklamasi:) WAVEX Kumanda v19 = v18 + ortak susturma: kumandada susturunca panel ve telefon da susar,
+//   telefondan susturulunca kumanda da susar (WAVEX Panel v4 ile).
+// (v18 aciklamasi:) WAVEX Kumanda v18 = v17 + telefondan kablosuz yazilim guncelleme (OTA, Bluetooth). WAVEX Panel v3 ile birlikte.
+//   Bluetooth adi: WAVEX-Kumanda. Bu surum USB ile BIR KERE yuklenir; sonraki surumler telefondan.
+//   Arduino IDE: Araclar > Partition Scheme > "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"
+// (v17 aciklamasi:)
+//   Koruma kapaliyken ekranda HIZA 5 cubuk (panelin 5 guc kademesi olcumu).
+//   Kurulurken hiza 1-2 ise "KURULDU - HIZA ZAYIF".
+//   Baglanti koparsa: sinyal guclu iken birden kesildiyse "PANEL KAPANDI" (koruma aciksa ALARM gibi calar),
+//   sinyal zayiflayarak kesildiyse "MENZIL DISI".
+//   Kumanda her 3 sn'de panele nabiz + pil yuzdesi gonderir (telefon uygulamasi gosterir).
+// (v16 aciklamasi:)
+//   Iki ekran yongasini da destekler: SSD1306 ve SH1106. Varsayilan: SSD1306 (kumandadaki 1,3" ekran SSD1306 cikti).
+//   Goruntu kaymis/karisiksa: kumandayi kapat, BUTONA BASILI TUTARAK ac (3 sn tut) -> ekran tipi degisir
+//   ve hafizaya kaydedilir (2 kisa bip). Ayni islem tekrar yapilirsa eski tipe doner.
+//   Baglanti (header soldan sagi: GND, VDD, SCK, SDA): GND-GND, VDD-3V3, SCK-D22, SDA-D21.
+//   1,3" ekranda pin sirasi VCC-GND-SCK-SDA: ilk iki jumper caprazlanir (ekran VCC -> header 2, ekran GND -> header 1).
+//   Gerekli kutuphaneler (Arduino IDE > Kutuphane Yoneticisi): "Adafruit SSD1306" ve "Adafruit GFX Library".
+//   HC-12 yerinde durur ama kullanilmaz. Panel ile baglanti: ESP-NOW, kanal 1, imzali mesajlar.
+//
+// Ekranlar:
+//   Acilis   : baykus + WAVEX logosu (2 sn)
+//   Durum    : ust satir panel sinyali ve kumanda pili; ortada KORUMA ACIK/KAPALI; altta ISIN VAR/YOK
+//   Alarm    : ters renkli tam ekran "ALARM", kac saniye once oldugu
+//   Mesajlar : KORUMA ACILDI / KAPANDI / KURULAMADI / PANEL CEVAP VERMEDI / SUSTURULDU (3 sn)
+//   Baglanti yok: tam ekran uyari, son baglantidan bu yana gecen sure
+//   Bekleme  : 30 sn hicbir sey olmazsa baykus logosu ortada, dusuk parlaklik.
+//              Kisa basis ya da herhangi bir olay ekrani uyandirir.
+// Buton:
+//   2 sn basili tut -> koruma AC / KAPAT
+//   Alarm calarken kisa bas -> susturur (koruma acik kalir)
+//   Bekleme ekraninda kisa bas -> durum ekranini acar
+// Sesler v15 ile ayni (ekran bittikten sonra yeniden belirlenecek).
+// Seri ekran: 115200 baud.
+
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include <esp_system.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <Preferences.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
+
+// ---- Pinler (XIAO ESP32-C6) ----
+#define LED 15         // kart ustu sari LED, LOW = yanar
+#define LED_ON LOW
+#define LED_OFF HIGH
+#define BUZ 2          // D2
+#define BTN_S 21       // D3: koruma butonu, INPUT_PULLUP, basinca LOW (diger ucu GND)
+#define CHG_PIN 0      // D0: TP5000 CHRG, LOW = sarj oluyor
+#define FULL_PIN 1     // D1: TP5000 STDBY, LOW = doldu
+#define ANT_RF_EN 3    // XIAO C6 anten anahtari beslemesi (LOW = acik)
+#define ANT_SEL 14     // LOW = kart ustu seramik anten, HIGH = U.FL harici anten
+#define OLED_SDA 22    // D4
+#define OLED_SCL 23    // D5
+#define OLED_ADDR 0x3C
+#define INA_ADDR 0x40  // INA219 (A0, A1 lehimsiz)
+
+Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+bool oledOk = false;
+bool useSH1106 = false;    // hafizadan okunur
+Preferences prefs;
+
+// ---- SH1106 surucusu (cizim Adafruit tamponunda yapilir, ekrana burada gonderilir) ----
+void shCmd(uint8_t c) {
+  Wire.beginTransmission(OLED_ADDR);
+  Wire.write(0x00);
+  Wire.write(c);
+  Wire.endTransmission();
+}
+
+void shInit() {
+  const uint8_t seq[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
+                         0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6};
+  for (uint8_t c : seq) shCmd(c);
+  // ekrani temizle
+  for (uint8_t p = 0; p < 8; p++) {
+    shCmd(0xB0 | p); shCmd(0x00); shCmd(0x10);
+    for (int i = 0; i < 132; i += 16) {
+      Wire.beginTransmission(OLED_ADDR);
+      Wire.write(0x40);
+      for (int k = 0; k < 16 && i + k < 132; k++) Wire.write(0x00);
+      Wire.endTransmission();
+    }
+  }
+  shCmd(0xAF);
+}
+
+void shDisplay() {
+  uint8_t *buf = oled.getBuffer();
+  Wire.setClock(400000);
+  for (uint8_t p = 0; p < 8; p++) {
+    shCmd(0xB0 | p);
+    shCmd(0x02);          // SH1106: 132 sutun, goruntu 2. sutundan baslar
+    shCmd(0x10);
+    for (int i = 0; i < 128; i += 16) {
+      Wire.beginTransmission(OLED_ADDR);
+      Wire.write(0x40);
+      Wire.write(buf + p * 128 + i, 16);
+      Wire.endTransmission();
+    }
+  }
+}
+
+void show() {
+  if (useSH1106) shDisplay();
+  else oled.display();
+}
+
+// ---- WAVEX logo bitmapleri ----
+#define LOGO_ACILIS_W 128
+#define LOGO_ACILIS_H 64
+#define LOGO_BEKLEME_W 80
+#define LOGO_BEKLEME_H 64
+
+// LOGO_ACILIS: 128x64
+const uint8_t LOGO_ACILIS[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xA0, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x05, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x07, 0x20, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x02, 0x7C, 0x00, 0x00, 0x00, 0x00, 0x3E, 0x40, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x02, 0x3F, 0x00, 0x3F, 0xFE, 0x00, 0xFC, 0xC0, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x01, 0x8F, 0xC1, 0xFE, 0x7F, 0x83, 0xF1, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xE0, 0x18, 0x8C, 0x07, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x04, 0x01, 0xF2, 0x40, 0x82, 0x4F, 0x80, 0x60, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0xF9, 0x09, 0x10, 0x1F, 0x80, 0xC0, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x01, 0xC0, 0x7D, 0xC4, 0x93, 0x9E, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3C, 0x30, 0x4C, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x8E, 0x11, 0x88, 0x39, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0x00, 0x04, 0x76, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3F, 0x80, 0x49, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x07, 0xE8, 0x13, 0xF0, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x03, 0xE0, 0x07, 0xC0, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x46, 0x00, 0xF0, 0x27, 0x80, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xC7, 0x14, 0x78, 0x0F, 0x3C, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xC7, 0x38, 0x18, 0x1C, 0x0E, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xC7, 0x3C, 0x04, 0x10, 0x9E, 0x71, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xC7, 0x9F, 0xC0, 0x81, 0xFC, 0xF1, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x01, 0xC7, 0x8F, 0x83, 0xE0, 0xF9, 0xE3, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x01, 0xC7, 0xC0, 0x06, 0x30, 0x03, 0xF3, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xE3, 0xF0, 0x05, 0xB0, 0x07, 0xE3, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xE1, 0xFE, 0x1D, 0x98, 0x3F, 0x87, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0xB1, 0xFF, 0xFF, 0x9F, 0xFF, 0x87, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x7F, 0xDB, 0x9F, 0xFE, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x0F, 0x8B, 0x88, 0xF8, 0x3E, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x76, 0x00, 0x03, 0x90, 0x00, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x4F, 0xE0, 0x01, 0x80, 0x03, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0xFF, 0xE9, 0x8B, 0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0xFF, 0xFD, 0x9F, 0xFF, 0x88, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0xFC, 0x9F, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFC, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5E, 0x3A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x03, 0xFC, 0x02, 0x01, 0xF8, 0x00, 0x00, 0x00, 0xF1, 0xFF, 0xF1, 0xF8, 0x1E, 0x00, 0x00,
+  0x00, 0x00, 0xF8, 0x02, 0x00, 0xF0, 0x10, 0x3E, 0x00, 0x70, 0xFF, 0xF0, 0xF8, 0x0C, 0x00, 0x00,
+  0x00, 0x00, 0x70, 0x07, 0x00, 0x60, 0x38, 0x1C, 0x00, 0x60, 0xE0, 0x10, 0x78, 0x18, 0x00, 0x00,
+  0x00, 0x00, 0x78, 0x07, 0x00, 0xC0, 0x38, 0x1E, 0x00, 0xC0, 0xE0, 0x00, 0x3C, 0x30, 0x00, 0x00,
+  0x00, 0x00, 0x78, 0x0F, 0x80, 0xC0, 0x7C, 0x0E, 0x00, 0xC0, 0xE0, 0x00, 0x1E, 0x60, 0x00, 0x00,
+  0x00, 0x00, 0x3C, 0x0F, 0x81, 0x80, 0x5C, 0x0F, 0x01, 0x80, 0xE0, 0x00, 0x0E, 0x60, 0x00, 0x00,
+  0x00, 0x00, 0x3C, 0x1B, 0xC1, 0x80, 0xCE, 0x07, 0x01, 0x80, 0xE0, 0x00, 0x0F, 0xC0, 0x00, 0x00,
+  0x00, 0x00, 0x1C, 0x19, 0xC1, 0x01, 0x8E, 0x07, 0x83, 0x00, 0xFF, 0xC0, 0x07, 0x80, 0x00, 0x00,
+  0x00, 0x00, 0x1E, 0x31, 0xE3, 0x01, 0x8F, 0x03, 0x83, 0x00, 0xFF, 0xC0, 0x03, 0xC0, 0x00, 0x00,
+  0x00, 0x00, 0x0E, 0x31, 0xE3, 0x03, 0x07, 0x03, 0xC6, 0x00, 0xE0, 0x40, 0x07, 0xE0, 0x00, 0x00,
+  0x00, 0x00, 0x0F, 0x60, 0xF6, 0x03, 0xFF, 0x81, 0xC6, 0x00, 0xE0, 0x00, 0x0C, 0xE0, 0x00, 0x00,
+  0x00, 0x00, 0x07, 0x60, 0xF6, 0x07, 0xFF, 0x81, 0xEC, 0x00, 0xE0, 0x00, 0x0C, 0xF0, 0x00, 0x00,
+  0x00, 0x00, 0x07, 0xE0, 0x7C, 0x06, 0x03, 0xC0, 0xEC, 0x00, 0xE0, 0x00, 0x18, 0x78, 0x00, 0x00,
+  0x00, 0x00, 0x07, 0xC0, 0x7C, 0x0C, 0x01, 0xC0, 0xF8, 0x00, 0xE0, 0x00, 0x30, 0x3C, 0x00, 0x00,
+  0x00, 0x00, 0x03, 0xC0, 0x38, 0x0C, 0x01, 0xE0, 0x78, 0x00, 0xE0, 0x08, 0x60, 0x1C, 0x00, 0x00,
+  0x00, 0x00, 0x03, 0x80, 0x38, 0x18, 0x00, 0xE0, 0x70, 0x00, 0xF0, 0x18, 0x60, 0x1E, 0x00, 0x00,
+  0x00, 0x00, 0x01, 0x80, 0x18, 0x38, 0x00, 0xF0, 0x30, 0x01, 0xFF, 0xF1, 0xE0, 0x1F, 0x00, 0x00,
+  0x00, 0x00, 0x01, 0x00, 0x10, 0x7C, 0x01, 0xF8, 0x20, 0x03, 0xFF, 0xF1, 0x00, 0x01, 0x80, 0x00,
+};
+
+// LOGO_BEKLEME: 80x64
+const uint8_t LOGO_BEKLEME[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x03, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xC0, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x0E, 0xD8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1A, 0x5C, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x76, 0x6F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE4,
+  0x27, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0xCC, 0x13, 0xF6, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x6F, 0x8A, 0x08, 0xFF, 0x00, 0x00, 0x3F, 0xFE, 0x00, 0x01, 0xFE, 0x14, 0x1C, 0x3F,
+  0xC0, 0x03, 0xFF, 0xFF, 0xE0, 0x07, 0xFC, 0x30, 0x06, 0x0F, 0xF0, 0x1F, 0x3C, 0x3C, 0x3C, 0x0F,
+  0xF0, 0x60, 0x01, 0x03, 0xF8, 0x30, 0xE1, 0x43, 0x02, 0x1F, 0xC0, 0x02, 0x40, 0x00, 0xFC, 0x02,
+  0x71, 0x86, 0x40, 0x3F, 0x00, 0x04, 0x30, 0x00, 0x7E, 0x73, 0x00, 0x08, 0x9E, 0x7E, 0x00, 0x0C,
+  0x18, 0x00, 0xFF, 0x08, 0x33, 0x04, 0x00, 0xFF, 0x80, 0x38, 0x0F, 0x00, 0x7F, 0x84, 0x09, 0x8C,
+  0x3C, 0xFE, 0x0D, 0xF0, 0x06, 0x40, 0x1F, 0x9F, 0x19, 0x40, 0xC1, 0xFC, 0x00, 0x60, 0x03, 0x00,
+  0x0F, 0xC1, 0xC0, 0x33, 0x91, 0xF0, 0x00, 0x80, 0x00, 0xC0, 0x03, 0xCC, 0xE3, 0x43, 0x31, 0xE0,
+  0x03, 0xE0, 0x03, 0xC0, 0xF1, 0xE2, 0x03, 0x84, 0x43, 0xCF, 0x01, 0xC0, 0x00, 0x60, 0x1E, 0xF1,
+  0xC0, 0x01, 0x87, 0xBC, 0x0E, 0x00, 0x00, 0x00, 0x0F, 0x7C, 0x31, 0x63, 0x1F, 0xF8, 0x00, 0x00,
+  0x00, 0x00, 0x03, 0xFE, 0x00, 0x02, 0x3F, 0xE0, 0x03, 0x00, 0x00, 0xC1, 0x00, 0xFF, 0x38, 0x04,
+  0xFF, 0x80, 0x63, 0x80, 0x01, 0xC7, 0x00, 0x3F, 0x82, 0x21, 0xFF, 0x00, 0x31, 0xC0, 0x00, 0x87,
+  0x00, 0x1F, 0xC1, 0x41, 0xFC, 0x00, 0x31, 0x80, 0x01, 0x87, 0x00, 0x0F, 0xC4, 0x91, 0xF8, 0x00,
+  0x30, 0xC0, 0x03, 0x87, 0x80, 0x43, 0xE0, 0x03, 0xE1, 0xA0, 0x70, 0xE0, 0x03, 0x8F, 0x87, 0x01,
+  0xF0, 0x07, 0xC0, 0x78, 0x78, 0xE0, 0x01, 0x8F, 0x8F, 0x00, 0x70, 0x07, 0x00, 0x78, 0xF8, 0xC0,
+  0x03, 0x87, 0x07, 0x80, 0x1C, 0x0C, 0x00, 0xF0, 0x70, 0xE0, 0x03, 0x0F, 0xC7, 0xFC, 0x00, 0x00,
+  0x1F, 0xF1, 0xF8, 0x60, 0x07, 0x8F, 0xE7, 0xFE, 0x07, 0xE0, 0x3F, 0xE3, 0xF8, 0xF0, 0x07, 0x83,
+  0xC7, 0xFC, 0x07, 0xF8, 0x0F, 0xD1, 0xE0, 0xF0, 0x07, 0x83, 0xF1, 0xF0, 0x0E, 0x38, 0x07, 0xC7,
+  0xE0, 0xF0, 0x05, 0x87, 0xFC, 0x00, 0x0C, 0x98, 0x00, 0x1F, 0xF0, 0xD0, 0x03, 0xC3, 0xFC, 0x00,
+  0x1D, 0x8C, 0x00, 0x3F, 0xE1, 0xE0, 0x03, 0xE0, 0xFF, 0xA2, 0x3D, 0x8E, 0x02, 0xFF, 0x81, 0xE0,
+  0x03, 0xE0, 0xFF, 0xF4, 0xF9, 0x8F, 0x1B, 0x7F, 0x83, 0xE0, 0x02, 0x70, 0xFF, 0xFF, 0xFB, 0xA7,
+  0xFD, 0xFF, 0x87, 0x20, 0x02, 0xF0, 0x1F, 0xFF, 0x77, 0x87, 0x7F, 0xF8, 0x07, 0x80, 0x00, 0xFC,
+  0x3F, 0xFE, 0x77, 0x87, 0x3F, 0xFC, 0x1F, 0x80, 0x00, 0xFE, 0x01, 0xF8, 0x37, 0x86, 0x0F, 0xC0,
+  0x7F, 0x80, 0x00, 0xB6, 0x00, 0x00, 0x0F, 0x84, 0x00, 0x00, 0x32, 0xC0, 0x01, 0x8F, 0xC0, 0x00,
+  0x07, 0x80, 0x00, 0x03, 0xF8, 0x40, 0x01, 0x1F, 0xFE, 0x06, 0x03, 0x80, 0x24, 0x1F, 0xFC, 0x00,
+  0x00, 0x1F, 0xFF, 0xFF, 0x63, 0x83, 0x7F, 0xFF, 0xFC, 0x00, 0x00, 0x1C, 0x7F, 0xFF, 0xB9, 0x86,
+  0xFF, 0xFF, 0x1C, 0x00, 0x00, 0x10, 0xFF, 0x9F, 0xF9, 0x8D, 0xFE, 0xFF, 0x80, 0x00, 0x00, 0x00,
+  0x01, 0xCF, 0xF0, 0x8F, 0xF9, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x27, 0xF8, 0x8F, 0xF2, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xF8, 0x1F, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+  0x3C, 0x1F, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9E, 0x1E, 0x80, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x0E, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x38,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xC0, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
+};
+
+
+// ---- Telsiz ----
+#define MAGIC 0x57415658UL            // "WAVX"
+const uint8_t CHANNEL = 1;
+const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+const char* SECRET = "wavex-k1";      // panel ile ayni olmali
+
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5 };
+
+struct __attribute__((packed)) Msg {
+  uint32_t magic;
+  uint8_t type;
+  uint8_t a;
+  uint8_t b;
+  uint16_t id;
+  uint16_t sig;
+};
+
+// ---- Ayarlar ----
+const unsigned long LONG_PRESS_MS = 2000;
+const unsigned long STABLE_MS = 50;
+const unsigned long BOOT_IGNORE_MS = 3000;
+const unsigned long ACK_WAIT_MS = 700;
+const int MAX_TRIES = 3;
+const unsigned long LINK_LOST_MS = 5000;
+const unsigned long LINK_WARN_REPEAT_MS = 30000;
+const unsigned long ALARM_BEEP_MS = 1500;
+const unsigned long SPLASH_MS = 2000;
+const unsigned long MSG_SHOW_MS = 3000;
+const unsigned long PAGE_BACK_MS = 20000;   // ana ekran disinda 20 sn bos kalirsa ana ekrana don
+const unsigned long IDLE_OPTS[3] = {30000, 60000, 120000};
+const uint8_t BRIGHT_OPTS[3] = {0xCF, 0x50, 0x10};
+const unsigned long LOGO_MOVE_MS = 60000;
+const unsigned long DRAW_MS = 250;
+const unsigned long HELLO_MS = 3000;
+const int STRONG_RSSI = -80;      // kopmadan once ortalama sinyal bundan gucluyse "PANEL KAPANDI"
+
+// Kumandanin kendi pili (2x LiFePO4 paralel, INA219 ile olculur)
+const float CAP_MAH = 3800.0f;                  // 2x2000 mAh, kullanilabilir ~3800 mAh
+const float CHG_MA = 1000.0f;                   // TP5000 sarj akimi (pil testinde olculup duzeltilecek)
+const float R_SHUNT = 0.1f;                     // INA219 modulundeki sont (R100)
+const unsigned long INA_READ_MS = 500;          // yarim saniyede bir akim olc
+const unsigned long KBAT_LOG_MS = 5000;         // seri ekrana 5 sn'de bir yaz
+const int KBAT_LOW_PCT = 10;                    // bu yuzdenin altinda uyari
+const int KBAT_CRIT_PCT = 5;                    // bu yuzdenin altinda sik uyari
+const int KBAT_PCT_HYST = 5;                    // uyaridan cikis payi
+const unsigned long KBAT_WARN_REPEAT_MS = 600000;   // %10 altinda 10 dk'da bir
+const unsigned long KBAT_CRIT_REPEAT_MS = 120000;   // %5 altinda 2 dk'da bir
+const int KBAT_EMPTY_MV = 2950;                 // pil bu gerilimin altina inerse yuzde en fazla %3
+const int KBAT_BOOT_JUMP = 25;                  // acilista gerilim kayittan bu kadar yuksekse kapaliyken sarj edilmis say
+// LiFePO4 hafif yuk altinda gerilim -> yuzde (sadece acilista, kayit yoksa kullanilir)
+const int KB_MV[]  = {2900, 3000, 3100, 3150, 3200, 3230, 3250, 3260, 3280, 3300, 3320, 3350, 3400};
+const int KB_PCT[] = {   0,    5,   10,   15,   25,   35,   45,   55,   65,   75,   85,   95,  100};
+const int KB_N = 13;
+// Panel guncellemesi: panel durum mesajinda 64 bitini yollar
+const unsigned long PANEL_UPD_GRACE_MS = 120000;   // son "guncelleniyor" bilgisinden sonra 2 dk sessiz bekle
+
+// ---- Buzzer (bloklamayan) ----
+int bzLeft = 0;
+bool bzOn = false;
+unsigned long bzNext = 0;
+int bzOnMs = 0, bzOffMs = 0;
+
+void buzStart(int n, int onMs, int offMs) {
+  bzLeft = n;
+  bzOnMs = onMs;
+  bzOffMs = offMs;
+  bzOn = true;
+  digitalWrite(BUZ, HIGH);
+  bzNext = millis() + onMs;
+}
+
+void buzUpdate() {
+  if (bzLeft <= 0) return;
+  if (millis() < bzNext) return;
+  if (bzOn) {
+    digitalWrite(BUZ, LOW);
+    bzOn = false;
+    bzLeft--;
+    if (bzLeft > 0) bzNext = millis() + bzOffMs;
+  } else {
+    digitalWrite(BUZ, HIGH);
+    bzOn = true;
+    bzNext = millis() + bzOnMs;
+  }
+}
+
+// ---- Telsizden gelenler (geri cagirmadan loop'a) ----
+volatile bool stPending = false;
+volatile uint8_t stArmed = 0, stFlags = 0;
+volatile uint16_t stAlarmId = 0;
+volatile int stRssi = 0;
+volatile bool silPending = false;
+volatile uint16_t silId = 0;
+volatile bool ackPending = false;
+volatile uint8_t ackResult = 0;
+volatile uint16_t ackId = 0;
+
+// ---- Durum ----
+bool linkOk = false, everLinked = false;
+unsigned long lastRx = 0, lastLinkWarn = 0, lastBlink = 0;
+bool blinkState = false;
+bool panelArmed = false, panelBeamOk = false;
+int lastRssi = 0, panelHiza = 0;
+float rssiAvg = -60;
+int lostKind = 0;          // 1 panel kapandi, 2 menzil disi
+int alarmKind = 0;         // 0 isin kesildi, 1 panel kapandi
+unsigned long lastHello = 0;
+uint16_t helloSeq = 0;
+
+bool alarming = false;
+uint16_t alarmingId = 0, silencedId = 0;
+unsigned long lastAlarmBeep = 0, alarmAt = 0;
+
+// Buton (stable: HIGH = basili)
+int rawLast = LOW, stable = LOW;
+unsigned long rawChange = 0, pressStart = 0;
+bool longFired = false, ignorePress = false;
+
+// Komut
+bool waitingCmd = false;
+uint8_t cmdTarget = 1;
+uint16_t cmdId = 0, nextId = 1;
+int cmdTries = 0;
+unsigned long lastCmdTry = 0;
+
+// Kumanda pili
+bool inaOk = false;
+int inaFails = 0;
+unsigned long lastInaTry = 0;
+float socPct = -1;                 // pil yuzdesi (ondalikli); -1 = henuz bilinmiyor
+int kbatState = 0, kbatMv = 0, kbatShown = -1, savedPct = -100;
+float kbatMa = 0, kbatMaAvg = 0;
+bool kbatCharging = false, kbatFull = false;
+int chgRaw = -1, chgCount = 0, chgState = 0;   // 0 pilde, 1 sarjda, 2 doldu
+unsigned long lastKbatRead = 0, lastKbatWarn = 0, lastKbatLog = 0;
+unsigned long lastPanelUpd = 0;    // panelden son "guncelleniyor" bilgisi
+
+// Ekran
+unsigned long bootAt = 0, lastActivity = 0, lastDraw = 0, lastLogoMove = 0;
+bool standby = false, dimmed = false;
+int logoX = 24, logoStep = 8;
+String msgLine1 = "", msgLine2 = "";
+// Sayfalar: 0 ana, 1 sinyal, 2 pil, 3 ayarlar
+const int PAGE_N = 4;
+int page = 0;
+unsigned long pageAt = 0;
+int sigMin = 0, sigMax = -200;
+// Ayarlar (hafizada saklanir)
+int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 cikis
+uint8_t setBright = 0, setIdle = 0;
+bool setClick = true;
+unsigned long idleMs() { return IDLE_OPTS[setIdle]; }
+unsigned long msgUntil = 0;
+
+void applyContrast();
+void startCmd(uint8_t target);
+
+void click() {
+  if (setClick && bzLeft <= 0) buzStart(1, 25, 0);
+}
+
+void goPage(int p) {
+  page = p;
+  pageAt = millis();
+  if (p == 1) { sigMin = 0; sigMax = -200; }
+  if (p == 3) setSel = 0;
+}
+
+void wake() {
+  lastActivity = millis();
+  standby = false;
+}
+
+void showMsg(const char* l1, const char* l2) {
+  msgLine1 = l1;
+  msgLine2 = l2;
+  msgUntil = millis() + MSG_SHOW_MS;
+  wake();
+}
+
+uint16_t sigOf(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
+  char t[48];
+  snprintf(t, sizeof(t), "%u,%u,%u,%u,%s", type, a, b, id, SECRET);
+  uint32_t h = 2166136261u;
+  for (int i = 0; t[i]; i++) {
+    h ^= (uint8_t)t[i];
+    h *= 16777619u;
+  }
+  return (uint16_t)(h & 0xFFFF);
+}
+
+void storeMsg(const uint8_t *data, int len, int rssi) {
+  if (len != (int)sizeof(Msg)) return;
+  Msg m;
+  memcpy(&m, data, sizeof(Msg));
+  if (m.magic != MAGIC) return;
+  if (m.sig != sigOf(m.type, m.a, m.b, m.id)) return;
+  if (m.type == T_STATUS) {
+    stArmed = m.a;
+    stFlags = m.b;
+    stAlarmId = m.id;
+    stRssi = rssi;
+    stPending = true;
+  } else if (m.type == T_ACK) {
+    ackResult = m.a;
+    ackId = m.id;
+    ackPending = true;
+  } else if (m.type == T_SILENCE) {
+    silId = m.id;
+    silPending = true;
+  }
+}
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+void onRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) { storeMsg(data, len, info->rx_ctrl->rssi); }
+#else
+void onRecv(const uint8_t *mac, const uint8_t *data, int len) { storeMsg(data, len, 0); }
+#endif
+
+void sendCmd() {
+  Msg m;
+  m.magic = MAGIC;
+  m.type = T_CMD;
+  m.a = cmdTarget;
+  m.b = 0;
+  m.id = cmdId;
+  m.sig = sigOf(m.type, m.a, m.b, m.id);
+  esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
+  cmdTries++;
+  lastCmdTry = millis();
+  Serial.printf("Komut gonderildi: %s (no %u, deneme %d)\n", cmdTarget ? "KUR" : "KAPAT", cmdId, cmdTries);
+}
+
+void startCmd(uint8_t target) {
+  cmdTarget = target;
+  cmdId = nextId;
+  nextId = nextId % 60000 + 1;
+  cmdTries = 0;
+  waitingCmd = true;
+  sendCmd();
+  showMsg(target ? "KURULUYOR" : "KAPATILIYOR", "...");
+}
+
+void handleRadio() {
+  if (silPending) {
+    noInterrupts();
+    uint16_t id = silId;
+    silPending = false;
+    interrupts();
+    lastRx = millis();
+    if (alarming) {
+      alarming = false;           // telefondan/panelden susturuldu (her alarm turu)
+      silencedId = id;
+      Serial.printf("Alarm susturuldu (panelden, #%u)\n", id);
+      showMsg("ALARM", "SUSTURULDU");
+    }
+  }
+  if (stPending) {
+    noInterrupts();
+    uint8_t a = stArmed, f = stFlags;
+    uint16_t aid = stAlarmId;
+    int rssi = stRssi;
+    stPending = false;
+    interrupts();
+
+    lastRx = millis();
+    lastRssi = rssi;
+    if (rssi != 0) rssiAvg = rssiAvg * 0.7f + rssi * 0.3f;
+    if (!linkOk) {
+      linkOk = true;
+      everLinked = true;
+      lostKind = 0;
+      Serial.printf("Panel baglandi (sinyal %d dBm)\n", rssi);
+      wake();
+    }
+    bool wasArmed = panelArmed;
+    panelArmed = (a == 1);
+    panelBeamOk = (f & 1);
+    panelHiza = (f >> 2) & 7;
+    bool panelAlarm = (f & 2);
+    bool panelSilenced = (f & 32);
+    if (f & 64) lastPanelUpd = millis();   // panel guncelleniyor
+    if (wasArmed != panelArmed) {
+      Serial.printf("Panel koruma: %s\n", panelArmed ? "ACIK" : "KAPALI");
+      wake();
+    }
+
+    if (alarming && alarmKind == 0 && panelSilenced && aid == alarmingId) {
+      alarming = false;            // baska yerden (telefon) susturuldu
+      silencedId = aid;
+      Serial.printf("Alarm #%u baska yerden susturuldu\n", aid);
+      showMsg("ALARM", "SUSTURULDU");
+    }
+    if (panelAlarm && !panelSilenced && aid != silencedId && aid != alarmingId) {
+      alarming = true;
+      alarmKind = 0;
+      alarmingId = aid;
+      alarmAt = millis();
+      lastAlarmBeep = 0;
+      Serial.printf(">>> ALARM #%u (sinyal %d dBm)\n", aid, rssi);
+      wake();
+    }
+    if (!panelArmed && alarming && alarmKind == 0) alarming = false;
+  }
+
+  if (ackPending) {
+    noInterrupts();
+    uint8_t r = ackResult;
+    uint16_t id = ackId;
+    ackPending = false;
+    interrupts();
+    if (waitingCmd && id == cmdId) {
+      waitingCmd = false;
+      lastRx = millis();
+      if (r == 1) {
+        panelArmed = true;
+        Serial.println("KORUMA ACILDI");
+        buzStart(1, 800, 0);
+        showMsg("KORUMA", "ACILDI");
+      } else if (r == 3) {
+        panelArmed = true;
+        Serial.println("KORUMA ACILDI - HIZA ZAYIF");
+        buzStart(1, 800, 0);
+        showMsg("KURULDU", "HIZA ZAYIF");
+      } else if (r == 0) {
+        panelArmed = false;
+        alarming = false;
+        Serial.println("KORUMA KAPANDI");
+        buzStart(2, 800, 300);
+        showMsg("KORUMA", "KAPANDI");
+      } else {
+        Serial.println("KURULAMADI: isin gorulmuyor");
+        buzStart(1, 1500, 0);
+        showMsg("KURULAMADI", "ISIN YOK");
+      }
+    }
+  }
+}
+
+void handleCmd() {
+  if (!waitingCmd) return;
+  if (millis() - lastCmdTry < ACK_WAIT_MS) return;
+  if (cmdTries >= MAX_TRIES) {
+    waitingCmd = false;
+    Serial.println("Panel cevap vermedi");
+    buzStart(6, 40, 40);
+    showMsg("PANEL CEVAP", "VERMEDI");
+  } else {
+    sendCmd();
+  }
+}
+
+void sendSilence(uint16_t id) {
+  Msg m;
+  m.magic = MAGIC;
+  m.type = T_SILENCE;
+  m.a = 0;
+  m.b = 0;
+  m.id = id;
+  m.sig = sigOf(m.type, m.a, m.b, m.id);
+  for (int i = 0; i < 3; i++) {       // onay beklemeden 3 kez yollanir; panel ayni id'yi bir kez isler
+    esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
+    delay(20);
+  }
+}
+
+void handleButton() {
+  int raw = (digitalRead(BTN_S) == LOW) ? HIGH : LOW;
+  if (raw != rawLast) {
+    rawLast = raw;
+    rawChange = millis();
+  }
+  if (millis() - rawChange >= STABLE_MS && stable != raw) {
+    stable = raw;
+    if (stable == HIGH) {
+      // basildi
+      pressStart = millis();
+      longFired = false;
+      ignorePress = (millis() - bootAt < BOOT_IGNORE_MS || waitingCmd);
+      bool wasStandby = standby;
+      wake();
+      if (!ignorePress && alarming) {
+        alarming = false;
+        silencedId = alarmingId;
+        ignorePress = true;
+        if (alarmKind == 0) {
+          Serial.printf("Alarm #%u susturuldu\n", alarmingId);
+          sendSilence(alarmingId);
+        }
+        else Serial.println("Panel kapandi alarmi susturuldu");
+        buzStart(1, 120, 0);
+        showMsg("ALARM", "SUSTURULDU");
+      } else if (wasStandby) {
+        Serial.println("Ekran uyandi");
+        ignorePress = true;          // uyandiran basis sayfa degistirmez
+        goPage(0);
+      }
+    } else {
+      // birakildi: kisa basis = sonraki sayfa (ayarlarda sonraki secenek)
+      if (!ignorePress && !longFired) {
+        msgUntil = 0;
+        if (page == 3) {
+          setSel++;
+          if (setSel > 3) goPage(0);
+        } else {
+          goPage((page + 1) % PAGE_N);
+        }
+        pageAt = millis();
+        click();
+      }
+    }
+  }
+  if (stable == HIGH) lastActivity = millis();
+  if (stable == HIGH && !ignorePress && !longFired && millis() - pressStart >= LONG_PRESS_MS) {
+    longFired = true;
+    if (page == 0) {
+      Serial.println("Uzun basis: koruma komutu");
+      startCmd(panelArmed ? 0 : 1);
+    } else if (page == 3) {
+      changeSetting();
+    } else {
+      showMsg("KORUMA ICIN", "ANA EKRAN");
+      goPage(0);
+    }
+  }
+}
+
+void saveSettings() {
+  prefs.putUChar("bright", setBright);
+  prefs.putUChar("idle", setIdle);
+  prefs.putBool("click", setClick);
+}
+
+void changeSetting() {
+  pageAt = millis();
+  if (setSel == 0) { setBright = (setBright + 1) % 3; applyContrast(); }
+  else if (setSel == 1) setIdle = (setIdle + 1) % 3;
+  else if (setSel == 2) setClick = !setClick;
+  else { goPage(0); return; }
+  saveSettings();
+  buzStart(1, 60, 0);
+}
+
+void handleAlarmSound() {
+  if (!alarming) return;
+  if (lastAlarmBeep == 0 || millis() - lastAlarmBeep >= ALARM_BEEP_MS) {
+    lastAlarmBeep = millis();
+    buzStart(3, 70, 50);
+  }
+}
+
+extern bool otaActive;
+
+// Guncelleme suruyor mu (kumandanin kendisi ya da panel): baglanti kopmasi bip caldirmaz
+bool updateQuiet() {
+  if (otaActive) return true;
+  return lastPanelUpd != 0 && millis() - lastPanelUpd < PANEL_UPD_GRACE_MS;
+}
+
+void handleLink() {
+  bool quiet = updateQuiet();
+  if (linkOk && millis() - lastRx > LINK_LOST_MS) {
+    linkOk = false;
+    lastLinkWarn = millis();
+    lostKind = quiet ? 3 : ((rssiAvg > STRONG_RSSI) ? 1 : 2);
+    Serial.printf("Panel ile baglanti YOK: %s (son ort. sinyal %d dBm)\n",
+                  lostKind == 3 ? "GUNCELLEME (sessiz)" : lostKind == 1 ? "PANEL KAPANDI" : "MENZIL DISI", (int)rssiAvg);
+    if (lostKind == 3) {
+      // guncelleme sirasinda kopma beklenir: ses yok
+    } else if (lostKind == 1 && panelArmed) {
+      alarming = true;            // koruma acikken panel birden sustu: alarm
+      alarmKind = 1;
+      alarmAt = millis();
+      lastAlarmBeep = 0;
+    } else if (bzLeft <= 0) {
+      buzStart(3, 300, 200);
+    }
+    wake();
+  }
+  if (!linkOk && lostKind == 3 && !quiet) {
+    // guncelleme suresi doldu, panel hala yok: artik normal uyari
+    lostKind = 1;
+    lastLinkWarn = millis();
+    Serial.println("Guncellemeden sonra panel donmedi");
+    if (bzLeft <= 0) buzStart(3, 300, 200);
+    wake();
+  }
+  if (!linkOk && everLinked && panelArmed && !alarming && !quiet && millis() - lastLinkWarn >= LINK_WARN_REPEAT_MS) {
+    lastLinkWarn = millis();
+    Serial.println("Panel ile baglanti hala YOK");
+    if (bzLeft <= 0) buzStart(3, 300, 200);
+    wake();
+  }
+}
+
+// ---- INA219 (dogrudan yazmac erisimi, ek kutuphane gerekmez) ----
+bool inaWrite(uint8_t reg, uint16_t v) {
+  Wire.beginTransmission(INA_ADDR);
+  Wire.write(reg);
+  Wire.write(v >> 8);
+  Wire.write(v & 0xFF);
+  return Wire.endTransmission() == 0;
+}
+
+bool inaRead(uint8_t reg, uint16_t &v) {
+  Wire.beginTransmission(INA_ADDR);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((uint8_t)INA_ADDR, (uint8_t)2) != 2) return false;
+  v = ((uint16_t)Wire.read() << 8) | Wire.read();
+  return true;
+}
+
+bool inaInit() {
+  // 16 V aralik, sont +-80 mV (0,1 Ohm ile 800 mA'e kadar), 128 ornek ortalama, surekli olcum
+  inaOk = inaWrite(0x00, 0x0FFF);
+  inaFails = 0;
+  Serial.println(inaOk ? "INA219 bulundu" : "HATA: INA219 bulunamadi (SDA/SCL/VCC kontrol et)");
+  return inaOk;
+}
+
+int mvToPct(int mv) {
+  if (mv <= KB_MV[0]) return 0;
+  if (mv >= KB_MV[KB_N - 1]) return 100;
+  for (int i = 1; i < KB_N; i++) {
+    if (mv <= KB_MV[i]) {
+      return KB_PCT[i - 1] + (long)(mv - KB_MV[i - 1]) * (KB_PCT[i] - KB_PCT[i - 1]) / (KB_MV[i] - KB_MV[i - 1]);
+    }
+  }
+  return 100;
+}
+
+int batPercent() {
+  return kbatShown;
+}
+
+// TP5000 durumu: 0 pilde, 1 sarjda, 2 doldu. Ust uste 3 ayni okuma gerekir.
+void readChargeState() {
+  bool c = digitalRead(CHG_PIN) == LOW;
+  bool d = digitalRead(FULL_PIN) == LOW;
+  int s = 0;
+  if (c && !d) s = 1;
+  else if (d && !c) s = 2;          // ikisi birden LOW = sarj karti beslemesiz, pilde say
+  if (s == chgRaw) {
+    if (chgCount < 3) chgCount++;
+  } else {
+    chgRaw = s;
+    chgCount = 1;
+  }
+  if (chgCount >= 3 && chgState != chgRaw) {
+    chgState = chgRaw;
+    Serial.printf("Sarj durumu: %s\n", chgState == 1 ? "SARJ OLUYOR" : chgState == 2 ? "DOLDU" : "PILDE");
+    if (chgState != 0) wake();
+  }
+}
+
+void handleOwnBattery() {
+  if (millis() - lastKbatRead < INA_READ_MS) return;
+  unsigned long now = millis();
+  float dt = (lastKbatRead == 0) ? 0 : (now - lastKbatRead) / 1000.0f;
+  lastKbatRead = now;
+
+  readChargeState();
+  kbatCharging = (chgState == 1);
+  kbatFull = (chgState == 2);
+
+  if (!inaOk) {
+    if (now - lastInaTry >= 10000) { lastInaTry = now; inaInit(); }
+    if (!inaOk) return;
+  }
+  uint16_t sh, bus;
+  if (!inaRead(0x01, sh) || !inaRead(0x02, bus)) {
+    if (++inaFails >= 6) { inaOk = false; Serial.println("HATA: INA219 cevap vermiyor"); }
+    return;
+  }
+  inaFails = 0;
+  kbatMa = fabsf((int16_t)sh * 0.01f / R_SHUNT);   // 10 uV/bit; yon onemsiz (kablo ters de olsa dogru)
+  kbatMv = (bus >> 3) * 4;                         // 4 mV/bit
+  kbatMaAvg = (kbatMaAvg <= 0) ? kbatMa : kbatMaAvg * 0.95f + kbatMa * 0.05f;
+
+  if (socPct < 0) {
+    // Acilis: hafizadaki yuzde, gerekirse gerilimle duzeltilir
+    float saved = prefs.getFloat("soc", -1);
+    int vPct = mvToPct(kbatMv);
+    if (kbatFull) socPct = 100;
+    else if (kbatCharging) socPct = (saved >= 0) ? saved : 50;
+    else if (saved < 0) socPct = vPct;
+    else if (vPct >= saved + KBAT_BOOT_JUMP) socPct = vPct;   // kapaliyken sarj edilmis
+    else socPct = saved;
+    Serial.printf("Pil acilis: kayit %.1f, gerilim %d mV (%%%d) -> %%%.1f\n", saved, kbatMv, vPct, socPct);
+  } else if (kbatFull) {
+    socPct = 100;
+  } else if (kbatCharging) {
+    socPct += (CHG_MA - kbatMa) * dt / 3600.0f / CAP_MAH * 100.0f;
+    if (socPct > 99) socPct = 99;
+  } else {
+    socPct -= kbatMa * dt / 3600.0f / CAP_MAH * 100.0f;
+  }
+  if (!kbatCharging && !kbatFull && kbatMv > 1000 && kbatMv < KBAT_EMPTY_MV && socPct > 3) socPct = 3;
+  if (socPct < 0) socPct = 0;
+  if (socPct > 100) socPct = 100;
+  kbatShown = (int)(socPct + 0.5f);
+  if (kbatShown >= 100 && !kbatFull && kbatCharging) kbatShown = 99;
+
+  // Hafizaya yaz (her 1 puanlik degisimde)
+  if (abs(kbatShown - savedPct) >= 1) {
+    savedPct = kbatShown;
+    prefs.putFloat("soc", socPct);
+  }
+
+  // Uyari durumu: 0 yok, 1 = %10 alti, 2 = %5 alti (geri donus icin pay)
+  int newState = kbatState;
+  if (kbatCharging || kbatFull) newState = 0;
+  else if (kbatShown < KBAT_CRIT_PCT) newState = 2;
+  else if (kbatShown < KBAT_LOW_PCT) newState = (kbatState == 2 && kbatShown < KBAT_CRIT_PCT + KBAT_PCT_HYST) ? 2 : 1;
+  else if (kbatState >= 1 && kbatShown < KBAT_LOW_PCT + KBAT_PCT_HYST) newState = kbatState;
+  else newState = 0;
+
+  if (now - lastKbatLog >= KBAT_LOG_MS) {
+    lastKbatLog = now;
+    Serial.printf("Kumanda pil: %d mV, %.0f mA (ort %.0f), %%%.1f%s | panel sinyal: %d dBm%s\n", kbatMv, kbatMa,
+                  kbatMaAvg, socPct, kbatCharging ? " SARJDA" : kbatFull ? " DOLU" : "", lastRssi,
+                  linkOk ? "" : " (baglanti yok)");
+  }
+
+  bool changed = (newState != kbatState);
+  kbatState = newState;
+  unsigned long rep = (kbatState == 2) ? KBAT_CRIT_REPEAT_MS : KBAT_WARN_REPEAT_MS;
+  if (kbatState > 0 && (changed || now - lastKbatWarn >= rep)) {
+    lastKbatWarn = now;
+    if (bzLeft <= 0 && !alarming) buzStart(4, 120, 120);   // 4 kisa bip
+    showMsg("KUMANDA PILI", kbatState == 1 ? "%10 ALTINDA" : "BITIYOR");
+    Serial.println("UYARI: Kumanda pili azaliyor, sarj et");
+  }
+}
+
+void handleHello() {
+  if (millis() - lastHello < HELLO_MS) return;
+  lastHello = millis();
+  int p = batPercent();
+  Msg m;
+  m.magic = MAGIC;
+  m.type = T_HELLO;
+  m.a = (p < 0) ? 255 : (uint8_t)p;
+  m.b = 0;
+  m.id = ++helloSeq;
+  m.sig = sigOf(m.type, m.a, m.b, m.id);
+  esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
+}
+
+void handleLed() {
+  if (alarming) {
+    digitalWrite(LED, LED_ON);
+  } else if (!linkOk) {
+    if (millis() - lastBlink >= 500) {
+      lastBlink = millis();
+      blinkState = !blinkState;
+    }
+    digitalWrite(LED, blinkState ? LED_ON : LED_OFF);
+  } else if (!panelArmed) {
+    digitalWrite(LED, (millis() % 3000) < 100 ? LED_ON : LED_OFF);
+  } else {
+    digitalWrite(LED, LED_OFF);
+  }
+}
+
+const char *FW_NAME = "kumandac6";
+const int FW_VER = 27;
+bool otaBlocked() { return false; }
+
+// ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
+// Telefon uygulamasi yeni yazilimi Bluetooth ile gonderir; cihaz yazar ve yeniden baslar.
+// Servis  b6a10010-5e7d-4a6f-9c2e-57415645584e
+//   KONTROL b6a10011-... (write + notify): "INFO" -> "INFO <ad> <surum> <mtu>"
+//                                           "BEGIN <bayt>" -> "OK" | "ERR <neden>"
+//                                           "END" -> "DONE" (sonra yeniden baslar) | "ERR <neden>"
+//                                           "ABORT" -> "ABORTED"
+//                                           ilerleme: "ACK <yazilan bayt>" (her 4096 baytta bir ve sonda)
+//   VERI    b6a10012-... (write / write without response): yazilim parcalari
+// Guncelleme yarida kalirsa eski yazilim calismaya devam eder (iki yazilim alani).
+#include <Update.h>
+#define OTA_SVC  "b6a10010-5e7d-4a6f-9c2e-57415645584e"
+#define OTA_CTRL "b6a10011-5e7d-4a6f-9c2e-57415645584e"
+#define OTA_DATA "b6a10012-5e7d-4a6f-9c2e-57415645584e"
+
+BLEServer *otaServer = nullptr;
+BLECharacteristic *otaCtrl = nullptr;
+volatile int otaReq = 0;            // 1 BEGIN, 2 END, 3 ABORT, 4 INFO
+volatile uint32_t otaReqSize = 0;
+bool otaActive = false;
+uint32_t otaSize = 0, otaWritten = 0, otaLastAck = 0;
+unsigned long otaLastData = 0;
+
+const int OTA_BUF = 16384;
+uint8_t otaBuf[OTA_BUF];
+volatile int obHead = 0, obTail = 0;
+volatile bool obOverflow = false;
+portMUX_TYPE obMux = portMUX_INITIALIZER_UNLOCKED;
+
+void otaNotify(const String &s) {
+  if (!otaCtrl) return;
+  otaCtrl->setValue((uint8_t *)s.c_str(), s.length());
+  otaCtrl->notify();
+}
+
+class OtaCtrlCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    String s = String(v.c_str());
+    s.trim();
+    if (s == "INFO") otaReq = 4;
+    else if (s.startsWith("BEGIN ")) { otaReqSize = (uint32_t)s.substring(6).toInt(); otaReq = 1; }
+    else if (s == "END") otaReq = 2;
+    else if (s == "ABORT") otaReq = 3;
+  }
+};
+
+class OtaDataCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    const uint8_t *d = (const uint8_t *)v.c_str();
+    int n = v.length();
+    portENTER_CRITICAL(&obMux);
+    for (int i = 0; i < n; i++) {
+      int nx = (obHead + 1) % OTA_BUF;
+      if (nx == obTail) { obOverflow = true; break; }
+      otaBuf[obHead] = d[i];
+      obHead = nx;
+    }
+    portEXIT_CRITICAL(&obMux);
+    otaLastData = millis();
+  }
+};
+
+void setupOtaService(BLEServer *srv) {
+  otaServer = srv;
+  BLEService *svc = srv->createService(OTA_SVC);
+  otaCtrl = svc->createCharacteristic(OTA_CTRL, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
+  otaCtrl->addDescriptor(new BLE2902());
+  otaCtrl->setCallbacks(new OtaCtrlCb());
+  BLECharacteristic *dat = svc->createCharacteristic(OTA_DATA, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  dat->setCallbacks(new OtaDataCb());
+  svc->start();
+  BLEDevice::getAdvertising()->addServiceUUID(OTA_SVC);
+}
+
+void otaStop(const char *why) {
+  if (otaActive) Update.abort();
+  otaActive = false;
+  Serial.printf("Guncelleme durdu: %s\n", why);
+}
+
+int otaPercent() { return otaSize ? (int)((uint64_t)otaWritten * 100 / otaSize) : 0; }
+
+void handleOta() {
+  if (otaReq == 4) {
+    otaReq = 0;
+    uint16_t mtu = 23;
+    if (otaServer) mtu = otaServer->getPeerMTU(otaServer->getConnId());
+    otaNotify(String("INFO ") + FW_NAME + " " + FW_VER + " " + mtu);
+  }
+  if (otaReq == 1) {
+    otaReq = 0;
+    if (otaBlocked()) {
+      otaNotify("ERR korumaacik");
+    } else {
+      if (otaActive) Update.abort();
+      portENTER_CRITICAL(&obMux);
+      obHead = obTail = 0;
+      obOverflow = false;
+      portEXIT_CRITICAL(&obMux);
+      otaSize = otaReqSize;
+      otaWritten = 0;
+      otaLastAck = 0;
+      if (otaSize > 0 && Update.begin(otaSize)) {
+        otaActive = true;
+        otaLastData = millis();
+        Serial.printf("Guncelleme basladi: %lu bayt\n", (unsigned long)otaSize);
+        otaNotify("OK");
+      } else {
+        otaNotify("ERR yer");
+      }
+    }
+  }
+  if (otaReq == 3) {
+    otaReq = 0;
+    otaStop("iptal");
+    otaNotify("ABORTED");
+  }
+  if (!otaActive) return;
+
+  if (obOverflow) {
+    otaStop("tampon tasti");
+    otaNotify("ERR tampon");
+    return;
+  }
+
+  // tampondaki veriyi flasha yaz
+  uint8_t tmp[1024];
+  int n = 0;
+  portENTER_CRITICAL(&obMux);
+  while (obTail != obHead && n < (int)sizeof(tmp)) {
+    tmp[n++] = otaBuf[obTail];
+    obTail = (obTail + 1) % OTA_BUF;
+  }
+  portEXIT_CRITICAL(&obMux);
+  if (n > 0) {
+    if (Update.write(tmp, n) != (size_t)n) {
+      otaStop("yazma hatasi");
+      otaNotify("ERR yazma");
+      return;
+    }
+    otaWritten += n;
+    if (otaWritten - otaLastAck >= 4096 || otaWritten >= otaSize) {
+      otaLastAck = otaWritten;
+      otaNotify(String("ACK ") + otaWritten);
+    }
+  }
+
+  if (otaReq == 2 && obTail == obHead) {
+    otaReq = 0;
+    if (otaWritten == otaSize && Update.end(true)) {
+      Serial.println("Guncelleme tamam, yeniden basliyor");
+      otaNotify("DONE");
+      delay(800);
+      ESP.restart();
+    } else {
+      otaStop("dogrulama hatasi");
+      otaNotify("ERR dogrulama");
+    }
+  }
+
+  if (millis() - otaLastData > 30000) {
+    otaStop("zaman asimi");
+  }
+}
+// ================= OTA SONU =================
+
+class KSrvCb : public BLEServerCallbacks {
+  void onConnect(BLEServer *s) { Serial.println("Telefon baglandi (guncelleme)"); }
+  void onDisconnect(BLEServer *s) { BLEDevice::startAdvertising(); }
+};
+
+void setupBle() {
+  BLEDevice::init("WAVEX-Kumanda");
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_DEFAULT);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_SCAN);
+  BLEDevice::setMTU(517);
+  BLEServer *srv = BLEDevice::createServer();
+  srv->setCallbacks(new KSrvCb());
+  setupOtaService(srv);
+  BLEDevice::getAdvertising()->setScanResponse(true);
+  BLEDevice::startAdvertising();
+}
+
+// ---- Ekran cizimi ----
+void setDim(bool d) {
+  if (d == dimmed) return;
+  dimmed = d;
+  applyContrast();
+}
+
+void applyContrast() {
+  uint8_t c = dimmed ? 0x01 : BRIGHT_OPTS[setBright];
+  if (useSH1106) { shCmd(0x81); shCmd(c); }
+  else { oled.ssd1306_command(SSD1306_SETCONTRAST); oled.ssd1306_command(c); }
+}
+
+void centerText(const char* s, int y, int size) {
+  oled.setTextSize(size);
+  int w = strlen(s) * 6 * size;
+  int x = (128 - w) / 2;
+  if (x < 0) x = 0;
+  oled.setCursor(x, y);
+  oled.print(s);
+}
+
+void drawStatus() {
+  char buf[24];
+  oled.setTextSize(1);
+  oled.setCursor(0, 0);
+  if (linkOk) snprintf(buf, sizeof(buf), "PANEL %ddBm", lastRssi);
+  else snprintf(buf, sizeof(buf), "PANEL YOK");
+  oled.print(buf);
+  int p = batPercent();
+  if (kbatFull) snprintf(buf, sizeof(buf), "DOLU %%100");
+  else if (kbatCharging) snprintf(buf, sizeof(buf), "SARJ %%%d", p < 0 ? 0 : p);
+  else if (p >= 0) snprintf(buf, sizeof(buf), "PIL %%%d", p);
+  else snprintf(buf, sizeof(buf), "PIL --");
+  oled.setCursor(128 - strlen(buf) * 6, 0);
+  oled.print(buf);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+
+  if (panelArmed) {
+    centerText("KORUMA", 16, 2);
+    centerText("ACIK", 34, 2);
+    oled.drawFastHLine(0, 53, 128, SSD1306_WHITE);
+    centerText(panelBeamOk ? "ISIN VAR" : "ISIN YOK", 56, 1);
+    return;
+  }
+  // Koruma kapali: hizalama gostergesi
+  centerText("KORUMA KAPALI", 13, 1);
+  oled.setTextSize(1);
+  oled.setCursor(0, 32);
+  oled.print("HIZA");
+  for (int i = 0; i < 5; i++) {
+    int x = 32 + i * 19, h = 5 + i * 4, y = 46 - h;
+    if (i < panelHiza) oled.fillRect(x, y, 15, h + 1, SSD1306_WHITE);
+    else oled.drawRect(x, y, 15, h + 1, SSD1306_WHITE);
+  }
+  oled.drawFastHLine(0, 50, 128, SSD1306_WHITE);
+  char lb[16];
+  if (panelHiza >= 3) snprintf(lb, sizeof(lb), "%d/5 IYI", panelHiza);
+  else if (panelHiza >= 1) snprintf(lb, sizeof(lb), "%d/5 ZAYIF", panelHiza);
+  else snprintf(lb, sizeof(lb), "ISIN YOK");
+  centerText(lb, 54, 1);
+}
+
+void pageDots() {
+  for (int i = 0; i < PAGE_N; i++) {
+    int x = 128 - (PAGE_N - i) * 7;
+    if (i == page) oled.fillCircle(x, 60, 2, SSD1306_WHITE);
+    else oled.drawCircle(x, 60, 2, SSD1306_WHITE);
+  }
+}
+
+void drawSignal() {
+  char buf[24];
+  centerText("SINYAL", 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  if (!linkOk) {
+    centerText("PANEL YOK", 26, 2);
+    pageDots();
+    return;
+  }
+  int r = lastRssi;
+  if (r != 0) {
+    if (r < sigMin || sigMin == 0) sigMin = r;
+    if (r > sigMax) sigMax = r;
+  }
+  snprintf(buf, sizeof(buf), "%d dBm", r);
+  centerText(buf, 15, 2);
+  const char* q = r >= -45 ? "MUKEMMEL" : r >= -60 ? "COK IYI" : r >= -70 ? "IYI" : r >= -80 ? "ZAYIF" : "KOPMA SINIRI";
+  centerText(q, 33, 1);
+  // cubuk: -95 bos, -35 dolu
+  int w = constrain((r + 95) * 2, 0, 120);
+  oled.drawRect(4, 43, 120, 6, SSD1306_WHITE);
+  oled.fillRect(4, 43, w, 6, SSD1306_WHITE);
+  oled.setTextSize(1);
+  oled.setCursor(0, 56);
+  if (sigMax > -200) { snprintf(buf, sizeof(buf), "%d/%d", sigMin, sigMax); oled.print(buf); }
+  pageDots();
+}
+
+void drawBattery() {
+  char buf[24];
+  centerText("PIL", 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  int p = batPercent();
+  if (p >= 0) snprintf(buf, sizeof(buf), "%%%d", p);
+  else snprintf(buf, sizeof(buf), "--");
+  centerText(buf, 15, 2);
+  oled.setTextSize(1);
+  oled.setCursor(0, 34);
+  if (inaOk) snprintf(buf, sizeof(buf), "%d.%02d V  %d mA", kbatMv / 1000, (kbatMv % 1000) / 10, (int)(kbatMaAvg + 0.5f));
+  else snprintf(buf, sizeof(buf), "Olcum yok (INA219)");
+  oled.print(buf);
+  oled.setCursor(0, 44);
+  oled.print(kbatFull ? "Durum: DOLDU" : kbatCharging ? "Durum: SARJ OLUYOR" : "Durum: PILDE");
+  oled.setCursor(0, 56);
+  if (inaOk && !kbatCharging && !kbatFull && kbatMaAvg > 5 && socPct >= 0) {
+    int h = (int)(socPct / 100.0f * CAP_MAH / kbatMaAvg);
+    snprintf(buf, sizeof(buf), "Kalan: ~%d sa", h);
+    oled.print(buf);
+  }
+  pageDots();
+}
+
+void drawSettings() {
+  char buf[24];
+  snprintf(buf, sizeof(buf), "AYARLAR  v%d", FW_VER);
+  centerText(buf, 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  const char* bn[3] = {"YUKSEK", "ORTA", "DUSUK"};
+  const char* in[3] = {"30 SN", "1 DK", "2 DK"};
+  char rows[4][24];
+  snprintf(rows[0], 24, "Parlaklik: %s", bn[setBright]);
+  snprintf(rows[1], 24, "Ekran sure: %s", in[setIdle]);
+  snprintf(rows[2], 24, "Tus sesi: %s", setClick ? "ACIK" : "KAPALI");
+  snprintf(rows[3], 24, "Cikis");
+  oled.setTextSize(1);
+  for (int i = 0; i < 4; i++) {
+    int y = 13 + i * 10;
+    if (i == setSel) {
+      oled.fillRect(0, y - 1, 128, 10, SSD1306_WHITE);
+      oled.setTextColor(SSD1306_BLACK);
+    }
+    oled.setCursor(3, y);
+    oled.print(rows[i]);
+    oled.setTextColor(SSD1306_WHITE);
+  }
+  oled.setCursor(0, 56);
+  oled.print("Kisa:sec Uzun:degis");
+}
+
+void drawAlarm() {
+  char buf[24];
+  oled.fillRect(0, 0, 128, 64, SSD1306_WHITE);
+  oled.setTextColor(SSD1306_BLACK);
+  centerText("ALARM", 4, 3);
+  centerText(alarmKind == 0 ? "ISIN KESILDI" : "PANEL KAPANDI", 32, 1);
+  unsigned long s = (millis() - alarmAt) / 1000;
+  if (s < 60) snprintf(buf, sizeof(buf), "%lu sn once", s);
+  else snprintf(buf, sizeof(buf), "%lu dk once", s / 60);
+  centerText(buf, 43, 1);
+  centerText("Susturmak: bas", 55, 1);
+  oled.setTextColor(SSD1306_WHITE);
+}
+
+void drawLinkLost() {
+  char buf[24];
+  if (!everLinked) {
+    centerText("BAGLANTI", 6, 2);
+    centerText("YOK", 24, 2);
+    centerText("Panel bekleniyor", 48, 1);
+    return;
+  }
+  if (lostKind == 3) {
+    centerText("PANEL", 2, 2);
+    centerText("GUNCELLENIYOR", 24, 1);
+    centerText("Bekleyin", 40, 1);
+  } else if (lostKind == 1) {
+    centerText("PANEL", 2, 2);
+    centerText("KAPANDI", 20, 2);
+    centerText("Guc ya da sabotaj?", 40, 1);
+  } else {
+    centerText("MENZIL", 2, 2);
+    centerText("DISI", 20, 2);
+    centerText("Panele yaklas", 40, 1);
+  }
+  unsigned long s = (millis() - lastRx) / 1000;
+  if (s < 60) snprintf(buf, sizeof(buf), "Son: %lu sn once", s);
+  else snprintf(buf, sizeof(buf), "Son: %lu dk once", s / 60);
+  centerText(buf, 54, 1);
+}
+
+void drawMessage() {
+  oled.drawRect(0, 0, 128, 64, SSD1306_WHITE);
+  int s1 = (msgLine1.length() * 12 <= 124) ? 2 : 1;
+  int s2 = (msgLine2.length() * 12 <= 124) ? 2 : 1;
+  centerText(msgLine1.c_str(), 14, s1);
+  centerText(msgLine2.c_str(), 36, s2);
+}
+
+void drawOta() {
+  char buf[16];
+  centerText("GUNCELLENIYOR", 6, 1);
+  snprintf(buf, sizeof(buf), "%%%d", otaPercent());
+  centerText(buf, 20, 2);
+  oled.drawRect(4, 42, 120, 10, SSD1306_WHITE);
+  oled.fillRect(6, 44, (116 * otaPercent()) / 100, 6, SSD1306_WHITE);
+  centerText("Kapatma!", 55, 1);
+}
+
+void drawStandby() {
+  // Logo her zaman ortada (kisik parlaklikta)
+  oled.drawBitmap((128 - LOGO_BEKLEME_W) / 2, 0, LOGO_BEKLEME, LOGO_BEKLEME_W, LOGO_BEKLEME_H, SSD1306_WHITE);
+}
+
+void handleDisplay() {
+  if (!oledOk) return;
+  if (millis() - lastDraw < DRAW_MS) return;
+  lastDraw = millis();
+
+  if (millis() - bootAt < SPLASH_MS) return;   // acilis logosu ekranda
+
+  if (alarming || !linkOk || waitingCmd || millis() < msgUntil) lastActivity = millis();
+  if (page != 0 && millis() - pageAt >= PAGE_BACK_MS && stable != HIGH) goPage(0);
+  if (!standby && millis() - lastActivity >= idleMs()) {
+    standby = true;
+    lastLogoMove = millis();
+  }
+
+  oled.clearDisplay();
+  oled.setTextColor(SSD1306_WHITE);
+  if (otaActive) {
+    setDim(false);
+    standby = false;
+    lastActivity = millis();
+    drawOta();
+  } else if (alarming) {
+    setDim(false);
+    drawAlarm();
+  } else if (millis() < msgUntil) {
+    setDim(false);
+    drawMessage();
+  } else if (standby) {
+    setDim(true);
+    drawStandby();
+  } else if (!linkOk) {
+    setDim(false);
+    drawLinkLost();
+  } else {
+    setDim(false);
+    if (page == 1) drawSignal();
+    else if (page == 2) drawBattery();
+    else if (page == 3) drawSettings();
+    else drawStatus();
+  }
+  show();
+}
+
+void setup() {
+  Serial.begin(115200);
+  // Harici U.FL anten: once anten anahtarini ac, sonra harici antene gec
+  pinMode(ANT_RF_EN, OUTPUT);
+  digitalWrite(ANT_RF_EN, LOW);
+  delay(100);
+  pinMode(ANT_SEL, OUTPUT);
+  digitalWrite(ANT_SEL, HIGH);
+
+  pinMode(LED, OUTPUT);
+  digitalWrite(LED, LED_OFF);
+  pinMode(BUZ, OUTPUT);
+  digitalWrite(BUZ, LOW);
+  pinMode(BTN_S, INPUT_PULLUP);
+  pinMode(CHG_PIN, INPUT_PULLUP);
+  pinMode(FULL_PIN, INPUT_PULLUP);
+
+  // Ekran tipi: hafizadan oku; acilista buton 3 sn basili tutulursa degistir
+  prefs.begin("wavex", false);
+  useSH1106 = prefs.getBool("sh1106", false);
+  setBright = prefs.getUChar("bright", 0) % 3;
+  setIdle = prefs.getUChar("idle", 0) % 3;
+  setClick = prefs.getBool("click", true);
+  if (digitalRead(BTN_S) == LOW) {
+    unsigned long t0 = millis();
+    while (digitalRead(BTN_S) == LOW && millis() - t0 < 3000) delay(10);
+    if (millis() - t0 >= 3000) {
+      useSH1106 = !useSH1106;
+      prefs.putBool("sh1106", useSH1106);
+      for (int i = 0; i < 2; i++) { digitalWrite(BUZ, HIGH); delay(120); digitalWrite(BUZ, LOW); delay(120); }
+      Serial.printf("Ekran tipi degistirildi: %s\n", useSH1106 ? "SH1106" : "SSD1306");
+    }
+  }
+
+  Wire.begin(OLED_SDA, OLED_SCL);
+  oledOk = oled.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR);
+  inaInit();
+  lastInaTry = millis();
+  if (oledOk) {
+    if (useSH1106) shInit();
+    oled.clearDisplay();
+    oled.drawBitmap(0, 0, LOGO_ACILIS, LOGO_ACILIS_W, LOGO_ACILIS_H, SSD1306_WHITE);
+    show();
+  } else {
+    Serial.println("HATA: ekran bulunamadi (baglantilari kontrol et)");
+  }
+
+  randomSeed(esp_random());
+  nextId = 1 + random(50000);
+  if (oledOk) applyContrast();
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("HATA: ESP-NOW baslatilamadi");
+    while (true) { digitalWrite(LED, !digitalRead(LED)); delay(100); }
+  }
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BCAST, 6);
+  peer.channel = CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+  esp_now_register_recv_cb(onRecv);
+  setupBle();
+
+  int8_t txGuc = 0;
+  esp_wifi_get_max_tx_power(&txGuc);
+  Serial.printf("ESP-NOW yayin gucu: %.1f dBm\n", txGuc / 4.0);
+
+  bootAt = millis();
+  lastActivity = millis();
+  Serial.println();
+  Serial.printf("WAVEX Kumanda C6 v%d hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n", FW_VER,
+                oledOk ? "VAR" : "YOK", useSH1106 ? "SH1106" : "SSD1306", (int)esp_reset_reason());
+}
+
+void loop() {
+  handleRadio();
+  handleButton();
+  handleCmd();
+  handleAlarmSound();
+  handleLink();
+  handleHello();
+  handleOta();
+  buzUpdate();
+  handleOwnBattery();
+  handleLed();
+  handleDisplay();
+}
