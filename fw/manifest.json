@@ -5,8 +5,8 @@
   "note": "Arac plakasi artik panelde saklanir (uygulama her acilista panelden okur)"
  },
  "kumanda": {
-  "ver": 20,
+  "ver": 21,
   "file": "fw/kumanda.bin",
-  "note": "Telefondan susturma her alarmi susturur"
+  "note": "Pil yuzdesi daha kararli, %10 altinda uyari, sarj gostergesi"
  }
 }
