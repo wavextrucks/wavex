@@ -5,8 +5,8 @@
   "note": "Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)"
  },
  "kumanda": {
-  "ver": 25,
+  "ver": 26,
   "file": "fw/kumanda.bin",
-  "note": "Butonla ekranlar arasi gecis (Ana, Sinyal, Pil, Ayarlar) ve ayar menusu"
+  "note": "Pil yuzdesi duzeltildi (dususte takili kalmiyor, olcum kalibre edildi)"
  }
 }
