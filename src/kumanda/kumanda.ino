@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Pil yuzdesi duzeltildi (dususte takili kalmiyor, olcum kalibre edildi)
+// GUNCELLEME NOTU: Guncelleme sirasinda baglanti koptu bipi calmaz
+// WAVEX Kumanda v27 = v26 + panel ya da kumanda guncellenirken baglanti kopsa da bip calmaz; ekranda
+//   "PANEL GUNCELLENIYOR" yazar (panel v11+ durum mesajinda bildirir). 2 dk icinde panel donmezse uyari calar.
+// (v26 notu:) Pil yuzdesi duzeltildi (dususte takili kalmiyor, olcum kalibre edildi)
 // WAVEX Kumanda v22 = v21 + sarjdayken ekranda "SARJ %xx" (tahmini: sarja baslarkenki yuzde + gecen sure,
 //   sarj sonunda 3,58 V ustunde %90'dan %100'e). Sarj disinda yuzde sadece azalir (gerilim oynamasi yuzdeyi artiramaz).
 //   Bluetooth verici gucu en yuksek (+9 dBm).
@@ -271,6 +274,7 @@ const unsigned long LOGO_MOVE_MS = 60000;
 const unsigned long DRAW_MS = 250;
 const unsigned long HELLO_MS = 3000;
 const int STRONG_RSSI = -80;      // kopmadan once ortalama sinyal bundan gucluyse "PANEL KAPANDI"
+const unsigned long PANEL_UPD_GRACE_MS = 120000;   // panelin son "guncelleniyor" bilgisinden sonra 2 dk sessiz
 
 // Kumandanin kendi pili (2x LiFePO4 paralel)
 const float CAL_BAT = 2.024;      // 4 Ara: ekran 3,29 V / multimetre 3,33 V
@@ -342,6 +346,7 @@ float rssiAvg = -60;
 int lostKind = 0;          // 1 panel kapandi, 2 menzil disi
 int alarmKind = 0;         // 0 isin kesildi, 1 panel kapandi
 unsigned long lastHello = 0;
+unsigned long lastPanelUpd = 0;    // panelden son "guncelleniyor" bilgisi
 uint16_t helloSeq = 0;
 
 bool alarming = false;
@@ -512,6 +517,7 @@ void handleRadio() {
     panelHiza = (f >> 2) & 7;
     bool panelAlarm = (f & 2);
     bool panelSilenced = (f & 32);
+    if (f & 64) lastPanelUpd = millis();   // panel guncelleniyor
     if (wasArmed != panelArmed) {
       Serial.printf("Panel koruma: %s\n", panelArmed ? "ACIK" : "KAPALI");
       wake();
@@ -681,14 +687,25 @@ void handleAlarmSound() {
   }
 }
 
+extern bool otaActive;
+
+// Guncelleme suruyor mu (kumandanin kendisi ya da panel): baglanti kopmasi bip caldirmaz
+bool updateQuiet() {
+  if (otaActive) return true;
+  return lastPanelUpd != 0 && millis() - lastPanelUpd < PANEL_UPD_GRACE_MS;
+}
+
 void handleLink() {
+  bool quiet = updateQuiet();
   if (linkOk && millis() - lastRx > LINK_LOST_MS) {
     linkOk = false;
     lastLinkWarn = millis();
-    lostKind = (rssiAvg > STRONG_RSSI) ? 1 : 2;
+    lostKind = quiet ? 3 : ((rssiAvg > STRONG_RSSI) ? 1 : 2);
     Serial.printf("Panel ile baglanti YOK: %s (son ort. sinyal %d dBm)\n",
-                  lostKind == 1 ? "PANEL KAPANDI" : "MENZIL DISI", (int)rssiAvg);
-    if (lostKind == 1 && panelArmed) {
+                  lostKind == 3 ? "GUNCELLEME (sessiz)" : lostKind == 1 ? "PANEL KAPANDI" : "MENZIL DISI", (int)rssiAvg);
+    if (lostKind == 3) {
+      // guncelleme sirasinda kopma beklenir: ses yok
+    } else if (lostKind == 1 && panelArmed) {
       alarming = true;            // koruma acikken panel birden sustu: alarm
       alarmKind = 1;
       alarmAt = millis();
@@ -698,7 +715,15 @@ void handleLink() {
     }
     wake();
   }
-  if (!linkOk && everLinked && panelArmed && !alarming && millis() - lastLinkWarn >= LINK_WARN_REPEAT_MS) {
+  if (!linkOk && lostKind == 3 && !quiet) {
+    // guncelleme suresi doldu, panel hala yok: artik normal uyari
+    lostKind = 1;
+    lastLinkWarn = millis();
+    Serial.println("Guncellemeden sonra panel donmedi");
+    if (bzLeft <= 0) buzStart(3, 300, 200);
+    wake();
+  }
+  if (!linkOk && everLinked && panelArmed && !alarming && !quiet && millis() - lastLinkWarn >= LINK_WARN_REPEAT_MS) {
     lastLinkWarn = millis();
     Serial.println("Panel ile baglanti hala YOK");
     if (bzLeft <= 0) buzStart(3, 300, 200);
@@ -831,7 +856,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 26;
+const int FW_VER = 27;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1186,7 +1211,11 @@ void drawLinkLost() {
     centerText("Panel bekleniyor", 48, 1);
     return;
   }
-  if (lostKind == 1) {
+  if (lostKind == 3) {
+    centerText("PANEL", 2, 2);
+    centerText("GUNCELLENIYOR", 24, 1);
+    centerText("Bekleyin", 40, 1);
+  } else if (lostKind == 1) {
     centerText("PANEL", 2, 2);
     centerText("KAPANDI", 20, 2);
     centerText("Guc ya da sabotaj?", 40, 1);
@@ -1334,7 +1363,7 @@ void setup() {
   bootAt = millis();
   lastActivity = millis();
   Serial.println();
-  Serial.printf("WAVEX Kumanda v20 hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n",
+  Serial.printf("WAVEX Kumanda v%d hazir (ekran: %s, tip: %s, reset nedeni: %d). Panel bekleniyor...\n", FW_VER,
                 oledOk ? "VAR" : "YOK", useSH1106 ? "SH1106" : "SSD1306", (int)esp_reset_reason());
 }
 
