@@ -5,8 +5,8 @@
   "note": "Bluetooth gucu en yuksege cikarildi, olay listesi Bluetooth sinirina sigdirildi"
  },
  "kumanda": {
-  "ver": 21,
+  "ver": 22,
   "file": "fw/kumanda.bin",
-  "note": "Pil yuzdesi daha kararli, %10 altinda uyari, sarj gostergesi"
+  "note": "Pil yuzdesi kararli, sarjda yuzde gosterir, %10 altinda uyari, Bluetooth gucu yuksek"
  }
 }
