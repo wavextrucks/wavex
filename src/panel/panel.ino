@@ -1,4 +1,6 @@
-// GUNCELLEME NOTU: Arac plakasi artik panelde saklanir (uygulama her acilista panelden okur)
+// GUNCELLEME NOTU: Bluetooth gucu en yuksege cikarildi, olay listesi Bluetooth sinirina sigdirildi
+// WAVEX Panel v8 = v7 + Bluetooth verici gucu en yuksek (+9 dBm, telefon baglantisi daha uzaktan) +
+//   olay listesi (OLAYLAR) 500 bayti gecmez: sigmayan en eski kayitlar gonderilmez (eskiden liste yarim gelip bos gorunuyordu).
 // WAVEX Panel v7 = v6 + arac plakasi panel hafizasinda (BLE PLAKA b6a10005, uygulama okur/yazar).
 // WAVEX Panel v6 = v5 + isin darbeleri donanimla (RMT) uretilir, alici donanim zamanlayicisiyla okunur.
 //   Telefon baglanirken / panel mesgulken olusan yanlis alarmlar icin. Eksik olcum penceresi karar vermez.
@@ -201,16 +203,21 @@ void addEvent(uint8_t t) {
 }
 
 String eventsJson() {
+  // En yeni kayit basta. Bluetooth tek okumada en fazla 512 bayt tasir:
+  // liste 500 bayti gececekse sigmayan en eski kayitlar eklenmez.
+  const unsigned int MAX_LEN = 500;
   String s = "[";
   unsigned long now = millis();
   for (int i = 0; i < evCount; i++) {
+    String e = "{\"t\":\"";
+    e += EV_NAME[evs[i].t];
+    e += "\",\"age\":";
+    e += String((now - evs[i].at) / 1000);
+    if (evs[i].t == E_ALARM) { e += ",\"p\":"; e += evs[i].p; e += ",\"k\":"; e += evs[i].k; }
+    e += "}";
+    if (s.length() + e.length() + 2 > MAX_LEN) break;
     if (i) s += ",";
-    s += "{\"t\":\"";
-    s += EV_NAME[evs[i].t];
-    s += "\",\"age\":";
-    s += String((now - evs[i].at) / 1000);
-    if (evs[i].t == E_ALARM) { s += ",\"p\":"; s += evs[i].p; s += ",\"k\":"; s += evs[i].k; }
-    s += "}";
+    s += e;
   }
   s += "]";
   return s;
@@ -299,7 +306,7 @@ class PlCb : public BLECharacteristicCallbacks {
     s.trim();
     if (s.length() > 16) s = s.substring(0, 16);
     plateNew = s;
-    platePending = true;          // hafizaya yazma loop() icinde yapilir
+    platePending = true;   // hafizaya yazma loop() icinde yapilir
   }
 };
 
@@ -341,6 +348,10 @@ void bleUpdate(bool notify) {
 
 void setupBle() {
   BLEDevice::init("WAVEX-Panel");
+  // Bluetooth verici gucu en yuksek (+9 dBm): yayin, tarama ve baglanti
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_DEFAULT);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_SCAN);
   BLEDevice::setMTU(517);
   BLEServer *srv = BLEDevice::createServer();
   srv->setCallbacks(new SrvCb());
@@ -363,7 +374,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 7;
+const int FW_VER = 8;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
