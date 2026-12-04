@@ -629,7 +629,7 @@ void handleButton() {
       }
     } else {
       // birakildi: kisa basis = sonraki sayfa (ayarlarda sonraki secenek)
-      if (!ignorePress && !longFired && !otaActive) {
+      if (!ignorePress && !longFired) {
         msgUntil = 0;
         if (page == 3) {
           setSel++;
