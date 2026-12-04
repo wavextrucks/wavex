@@ -1,4 +1,10 @@
-// GUNCELLEME NOTU: Yeni kumanda (XIAO ESP32-C6): INA219 ile pil yuzdesi, guncellemede baglanti bipi yok
+// GUNCELLEME NOTU: Bipli her olay ekranda kalir, okundu denene kadar saklanir; Gecmis sayfasi
+// WAVEX Kumanda C6 v28 = v27 + OKUNMAMIS OLAYLAR ve GECMIS (eski kumanda v28 ile ayni):
+//   Bip calan her olay (alarm, panel kapandi, menzil disi, pil uyarisi...) kaydedilir. Kumanda yaninda
+//   degilken olduysa ekranda "OKUNMAMIS" olarak kalir; kisa basinca okundu sayilir, siradakine gecer.
+//   Kendi basisinla olan olaylar (koruma ac/kapat) dogrudan okunmus sayilir. Son 20 olay "GECMIS" sayfasinda.
+//   Sayfalar: Ana / Gecmis / Sinyal / Pil / Ayarlar.
+// (v27 notu:) Yeni kumanda (XIAO ESP32-C6): INA219 ile pil yuzdesi, guncellemede baglanti bipi yok
 // ============================================================================================
 // WAVEX Kumanda C6 v27 = Kumanda v26'nin Seeed XIAO ESP32-C6 kartina uyarlanmis hali (yeni 3D baski kutu).
 //   Eski kumanda (klasik ESP32) src/kumanda klasorunde kalir; bu dosya sadece YENI kumanda icindir.
@@ -419,8 +425,9 @@ unsigned long bootAt = 0, lastActivity = 0, lastDraw = 0, lastLogoMove = 0;
 bool standby = false, dimmed = false;
 int logoX = 24, logoStep = 8;
 String msgLine1 = "", msgLine2 = "";
-// Sayfalar: 0 ana, 1 sinyal, 2 pil, 3 ayarlar
-const int PAGE_N = 4;
+// Sayfalar
+enum { PG_MAIN = 0, PG_HIST = 1, PG_SIG = 2, PG_BAT = 3, PG_SET = 4 };
+const int PAGE_N = 5;
 int page = 0;
 unsigned long pageAt = 0;
 int sigMin = 0, sigMax = -200;
@@ -441,13 +448,92 @@ void click() {
 void goPage(int p) {
   page = p;
   pageAt = millis();
-  if (p == 1) { sigMin = 0; sigMax = -200; }
-  if (p == 3) setSel = 0;
+  if (p == PG_SIG) { sigMin = 0; sigMax = -200; }
+  if (p == PG_SET) setSel = 0;
 }
 
 void wake() {
   lastActivity = millis();
   standby = false;
+}
+
+// ---- Olay gecmisi (bipli her olay) ----
+enum { EV_ALARM = 1, EV_PANEL_OFF, EV_RANGE, EV_LINK_BACK, EV_BAT_LOW, EV_BAT_CRIT, EV_ARMED, EV_ARMED_WEAK,
+       EV_DISARMED, EV_ARM_FAIL, EV_NO_REPLY, EV_UPD_FAIL, EV_REMOTE_ON, EV_REMOTE_OFF };
+struct Ev { uint8_t type; uint8_t count; bool unread; unsigned long at, last; };
+const int EV_N = 20;
+const unsigned long EV_MERGE_MS = 1800000UL;   // ayni olay 30 dk icinde tekrarlarsa tek satir (x2, x3...)
+Ev evs[EV_N];          // evs[0] en yeni
+int evCount = 0;
+
+void wake();
+
+void addEvent(uint8_t type, bool unread) {
+  unsigned long now = millis();
+  if (evCount > 0 && evs[0].type == type && evs[0].unread == unread && now - evs[0].last < EV_MERGE_MS) {
+    if (evs[0].count < 99) evs[0].count++;
+    evs[0].last = now;
+  } else {
+    for (int i = (evCount < EV_N ? evCount : EV_N - 1); i > 0; i--) evs[i] = evs[i - 1];
+    evs[0].type = type;
+    evs[0].count = 1;
+    evs[0].unread = unread;
+    evs[0].at = now;
+    evs[0].last = now;
+    if (evCount < EV_N) evCount++;
+  }
+  if (unread) wake();
+}
+
+int unreadCount() {
+  int n = 0;
+  for (int i = 0; i < evCount; i++) if (evs[i].unread) n++;
+  return n;
+}
+
+int firstUnread() {   // en yeni okunmamis
+  for (int i = 0; i < evCount; i++) if (evs[i].unread) return i;
+  return -1;
+}
+
+void markRead(uint8_t type) {   // bu turdeki en yeni okunmamis olayi okundu say
+  for (int i = 0; i < evCount; i++) if (evs[i].type == type && evs[i].unread) { evs[i].unread = false; return; }
+}
+
+// Ekran yazilari: iki satir (buyuk/kucuk) ve gecmis icin kisa ad
+void evText(uint8_t t, const char *&l1, const char *&l2, const char *&sh) {
+  switch (t) {
+    case EV_ALARM:      l1 = "ALARM";        l2 = "ISIN KESILDI";       sh = "ALARM"; break;
+    case EV_PANEL_OFF:  l1 = "PANEL";        l2 = "KAPANDI";            sh = "PANEL KAPANDI"; break;
+    case EV_RANGE:      l1 = "MENZIL";       l2 = "DISI";               sh = "MENZIL DISI"; break;
+    case EV_LINK_BACK:  l1 = "BAGLANTI";     l2 = "GERI GELDI";         sh = "BAGLANTI GELDI"; break;
+    case EV_BAT_LOW:    l1 = "KUMANDA PILI"; l2 = "%10 ALTINDA";        sh = "PIL %10 ALTI"; break;
+    case EV_BAT_CRIT:   l1 = "KUMANDA PILI"; l2 = "BITIYOR";            sh = "PIL BITIYOR"; break;
+    case EV_ARMED:      l1 = "KORUMA";       l2 = "ACILDI";             sh = "KORUMA ACILDI"; break;
+    case EV_ARMED_WEAK: l1 = "KURULDU";      l2 = "HIZA ZAYIF";         sh = "KURULDU ZAYIF"; break;
+    case EV_DISARMED:   l1 = "KORUMA";       l2 = "KAPANDI";            sh = "KORUMA KAPANDI"; break;
+    case EV_ARM_FAIL:   l1 = "KURULAMADI";   l2 = "ISIN YOK";           sh = "KURULAMADI"; break;
+    case EV_NO_REPLY:   l1 = "PANEL CEVAP";  l2 = "VERMEDI";            sh = "CEVAP YOK"; break;
+    case EV_UPD_FAIL:   l1 = "PANEL";        l2 = "DONMEDI";            sh = "PANEL DONMEDI"; break;
+    case EV_REMOTE_ON:  l1 = "KORUMA ACILDI"; l2 = "(telefondan)";      sh = "TEL. ACTI"; break;
+    case EV_REMOTE_OFF: l1 = "KORUMA KAPANDI"; l2 = "(telefondan)";     sh = "TEL. KAPATTI"; break;
+    default:            l1 = "OLAY";         l2 = "";                   sh = "OLAY"; break;
+  }
+}
+
+void agoText(unsigned long at, char *buf, int n, bool shortForm) {
+  unsigned long s = (millis() - at) / 1000;
+  if (shortForm) {
+    if (s < 60) snprintf(buf, n, "%lusn", s);
+    else if (s < 3600) snprintf(buf, n, "%ludk", s / 60);
+    else if (s < 86400) snprintf(buf, n, "%lusa", s / 3600);
+    else snprintf(buf, n, "%lugn", s / 86400);
+  } else {
+    if (s < 60) snprintf(buf, n, "%lu sn once", s);
+    else if (s < 3600) snprintf(buf, n, "%lu dk once", s / 60);
+    else if (s < 86400) snprintf(buf, n, "%lu sa %lu dk once", s / 3600, (s % 3600) / 60);
+    else snprintf(buf, n, "%lu gun once", s / 86400);
+  }
 }
 
 void showMsg(const char* l1, const char* l2) {
@@ -542,10 +628,12 @@ void handleRadio() {
     stPending = false;
     interrupts();
 
+    bool hadLink = linkOk;
     lastRx = millis();
     lastRssi = rssi;
     if (rssi != 0) rssiAvg = rssiAvg * 0.7f + rssi * 0.3f;
     if (!linkOk) {
+      if (everLinked) addEvent(EV_LINK_BACK, false);
       linkOk = true;
       everLinked = true;
       lostKind = 0;
@@ -561,6 +649,7 @@ void handleRadio() {
     if (f & 64) lastPanelUpd = millis();   // panel guncelleniyor
     if (wasArmed != panelArmed) {
       Serial.printf("Panel koruma: %s\n", panelArmed ? "ACIK" : "KAPALI");
+      if (hadLink && !waitingCmd) addEvent(panelArmed ? EV_REMOTE_ON : EV_REMOTE_OFF, false);   // telefondan
       wake();
     }
 
@@ -577,6 +666,7 @@ void handleRadio() {
       alarmAt = millis();
       lastAlarmBeep = 0;
       Serial.printf(">>> ALARM #%u (sinyal %d dBm)\n", aid, rssi);
+      addEvent(EV_ALARM, true);
       wake();
     }
     if (!panelArmed && alarming && alarmKind == 0) alarming = false;
@@ -596,21 +686,25 @@ void handleRadio() {
         Serial.println("KORUMA ACILDI");
         buzStart(1, 800, 0);
         showMsg("KORUMA", "ACILDI");
+        addEvent(EV_ARMED, false);
       } else if (r == 3) {
         panelArmed = true;
         Serial.println("KORUMA ACILDI - HIZA ZAYIF");
         buzStart(1, 800, 0);
         showMsg("KURULDU", "HIZA ZAYIF");
+        addEvent(EV_ARMED_WEAK, false);
       } else if (r == 0) {
         panelArmed = false;
         alarming = false;
         Serial.println("KORUMA KAPANDI");
         buzStart(2, 800, 300);
         showMsg("KORUMA", "KAPANDI");
+        addEvent(EV_DISARMED, false);
       } else {
         Serial.println("KURULAMADI: isin gorulmuyor");
         buzStart(1, 1500, 0);
         showMsg("KURULAMADI", "ISIN YOK");
+        addEvent(EV_ARM_FAIL, false);
       }
     }
   }
@@ -624,6 +718,7 @@ void handleCmd() {
     Serial.println("Panel cevap vermedi");
     buzStart(6, 40, 40);
     showMsg("PANEL CEVAP", "VERMEDI");
+    addEvent(EV_NO_REPLY, false);
   } else {
     sendCmd();
   }
@@ -665,8 +760,11 @@ void handleButton() {
         if (alarmKind == 0) {
           Serial.printf("Alarm #%u susturuldu\n", alarmingId);
           sendSilence(alarmingId);
+          markRead(EV_ALARM);
+        } else {
+          Serial.println("Panel kapandi alarmi susturuldu");
+          markRead(EV_PANEL_OFF);
         }
-        else Serial.println("Panel kapandi alarmi susturuldu");
         buzStart(1, 120, 0);
         showMsg("ALARM", "SUSTURULDU");
       } else if (wasStandby) {
@@ -676,9 +774,15 @@ void handleButton() {
       }
     } else {
       // birakildi: kisa basis = sonraki sayfa (ayarlarda sonraki secenek)
-      if (!ignorePress && !longFired) {
+      if (!ignorePress && !longFired && millis() >= msgUntil && firstUnread() >= 0) {
+        // okunmamis olay ekranda: okundu say, siradakini goster
+        int i = firstUnread();
+        evs[i].unread = false;
+        Serial.printf("Olay okundu (kalan %d)\n", unreadCount());
+        click();
+      } else if (!ignorePress && !longFired) {
         msgUntil = 0;
-        if (page == 3) {
+        if (page == PG_SET) {
           setSel++;
           if (setSel > 3) goPage(0);
         } else {
@@ -692,10 +796,10 @@ void handleButton() {
   if (stable == HIGH) lastActivity = millis();
   if (stable == HIGH && !ignorePress && !longFired && millis() - pressStart >= LONG_PRESS_MS) {
     longFired = true;
-    if (page == 0) {
+    if (page == PG_MAIN) {
       Serial.println("Uzun basis: koruma komutu");
       startCmd(panelArmed ? 0 : 1);
-    } else if (page == 3) {
+    } else if (page == PG_SET) {
       changeSetting();
     } else {
       showMsg("KORUMA ICIN", "ANA EKRAN");
@@ -744,6 +848,7 @@ void handleLink() {
     lostKind = quiet ? 3 : ((rssiAvg > STRONG_RSSI) ? 1 : 2);
     Serial.printf("Panel ile baglanti YOK: %s (son ort. sinyal %d dBm)\n",
                   lostKind == 3 ? "GUNCELLEME (sessiz)" : lostKind == 1 ? "PANEL KAPANDI" : "MENZIL DISI", (int)rssiAvg);
+    if (lostKind != 3) addEvent(lostKind == 1 ? EV_PANEL_OFF : EV_RANGE, true);
     if (lostKind == 3) {
       // guncelleme sirasinda kopma beklenir: ses yok
     } else if (lostKind == 1 && panelArmed) {
@@ -761,12 +866,14 @@ void handleLink() {
     lostKind = 1;
     lastLinkWarn = millis();
     Serial.println("Guncellemeden sonra panel donmedi");
+    addEvent(EV_UPD_FAIL, true);
     if (bzLeft <= 0) buzStart(3, 300, 200);
     wake();
   }
   if (!linkOk && everLinked && panelArmed && !alarming && !quiet && millis() - lastLinkWarn >= LINK_WARN_REPEAT_MS) {
     lastLinkWarn = millis();
     Serial.println("Panel ile baglanti hala YOK");
+    addEvent(lostKind == 1 ? EV_PANEL_OFF : EV_RANGE, true);
     if (bzLeft <= 0) buzStart(3, 300, 200);
     wake();
   }
@@ -909,6 +1016,7 @@ void handleOwnBattery() {
     lastKbatWarn = now;
     if (bzLeft <= 0 && !alarming) buzStart(4, 120, 120);   // 4 kisa bip
     showMsg("KUMANDA PILI", kbatState == 1 ? "%10 ALTINDA" : "BITIYOR");
+    addEvent(kbatState == 1 ? EV_BAT_LOW : EV_BAT_CRIT, true);
     Serial.println("UYARI: Kumanda pili azaliyor, sarj et");
   }
 }
@@ -930,6 +1038,9 @@ void handleHello() {
 void handleLed() {
   if (alarming) {
     digitalWrite(LED, LED_ON);
+  } else if (firstUnread() >= 0) {
+    unsigned long t = millis() % 2000;
+    digitalWrite(LED, (t < 100 || (t >= 250 && t < 350)) ? LED_ON : LED_OFF);
   } else if (!linkOk) {
     if (millis() - lastBlink >= 500) {
       lastBlink = millis();
@@ -944,7 +1055,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 27;
+const int FW_VER = 28;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1332,6 +1443,57 @@ void drawMessage() {
   centerText(msgLine2.c_str(), 36, s2);
 }
 
+void drawUnread() {
+  int i = firstUnread();
+  if (i < 0) return;
+  const char *l1, *l2, *sh;
+  evText(evs[i].type, l1, l2, sh);
+  char buf[28];
+  oled.fillRect(0, 0, 128, 10, SSD1306_WHITE);
+  oled.setTextColor(SSD1306_BLACK);
+  snprintf(buf, sizeof(buf), "OKUNMAMIS %d", unreadCount());
+  centerText(buf, 1, 1);
+  oled.setTextColor(SSD1306_WHITE);
+  centerText(l1, 14, strlen(l1) * 12 <= 124 ? 2 : 1);
+  centerText(l2, 32, 1);
+  agoText(evs[i].at, buf, sizeof(buf), false);
+  if (evs[i].count > 1) {
+    char b2[32];
+    snprintf(b2, sizeof(b2), "%s x%d", buf, evs[i].count);
+    centerText(b2, 43, 1);
+  } else {
+    centerText(buf, 43, 1);
+  }
+  centerText("Bas: okundu", 55, 1);
+}
+
+void drawHistory() {
+  char buf[28], ago[12];
+  snprintf(buf, sizeof(buf), "GECMIS (%d)", evCount);
+  centerText(buf, 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  oled.setTextSize(1);
+  if (evCount == 0) {
+    centerText("Olay yok", 28, 1);
+  }
+  for (int i = 0; i < evCount && i < 4; i++) {
+    const char *l1, *l2, *sh;
+    evText(evs[i].type, l1, l2, sh);
+    agoText(evs[i].at, ago, sizeof(ago), true);
+    if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s%s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
+    else snprintf(buf, sizeof(buf), "%c%-5s%s", evs[i].unread ? '*' : ' ', ago, sh);
+    buf[21] = 0;
+    oled.setCursor(0, 13 + i * 10);
+    oled.print(buf);
+  }
+  if (evCount > 4) {
+    oled.setCursor(0, 56);
+    snprintf(buf, sizeof(buf), "+%d eski", evCount - 4);
+    oled.print(buf);
+  }
+  pageDots();
+}
+
 void drawOta() {
   char buf[16];
   centerText("GUNCELLENIYOR", 6, 1);
@@ -1354,9 +1516,11 @@ void handleDisplay() {
 
   if (millis() - bootAt < SPLASH_MS) return;   // acilis logosu ekranda
 
+  bool hasUnread = firstUnread() >= 0;
   if (alarming || !linkOk || waitingCmd || millis() < msgUntil) lastActivity = millis();
   if (page != 0 && millis() - pageAt >= PAGE_BACK_MS && stable != HIGH) goPage(0);
-  if (!standby && millis() - lastActivity >= idleMs()) {
+  if (hasUnread) standby = false;   // okunmamis olay varken logo ekranina gecme (sure dolunca sadece kisilir)
+  else if (!standby && millis() - lastActivity >= idleMs()) {
     standby = true;
     lastLogoMove = millis();
   }
@@ -1374,6 +1538,9 @@ void handleDisplay() {
   } else if (millis() < msgUntil) {
     setDim(false);
     drawMessage();
+  } else if (hasUnread) {
+    setDim(millis() - lastActivity >= idleMs());
+    drawUnread();
   } else if (standby) {
     setDim(true);
     drawStandby();
@@ -1382,9 +1549,10 @@ void handleDisplay() {
     drawLinkLost();
   } else {
     setDim(false);
-    if (page == 1) drawSignal();
-    else if (page == 2) drawBattery();
-    else if (page == 3) drawSettings();
+    if (page == PG_HIST) drawHistory();
+    else if (page == PG_SIG) drawSignal();
+    else if (page == PG_BAT) drawBattery();
+    else if (page == PG_SET) drawSettings();
     else drawStatus();
   }
   show();
