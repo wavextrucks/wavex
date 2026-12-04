@@ -1,4 +1,4 @@
-// GUNCELLEME NOTU: Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)
+// GUNCELLEME NOTU: Butonla ekranlar arasi gecis (Ana, Sinyal, Pil, Ayarlar) ve ayar menusu
 // WAVEX Kumanda v22 = v21 + sarjdayken ekranda "SARJ %xx" (tahmini: sarja baslarkenki yuzde + gecen sure,
 //   sarj sonunda 3,58 V ustunde %90'dan %100'e). Sarj disinda yuzde sadece azalir (gerilim oynamasi yuzdeyi artiramaz).
 //   Bluetooth verici gucu en yuksek (+9 dBm).
@@ -264,7 +264,9 @@ const unsigned long LINK_WARN_REPEAT_MS = 30000;
 const unsigned long ALARM_BEEP_MS = 1500;
 const unsigned long SPLASH_MS = 2000;
 const unsigned long MSG_SHOW_MS = 3000;
-const unsigned long IDLE_MS = 30000;
+const unsigned long PAGE_BACK_MS = 20000;   // ana ekran disinda 20 sn bos kalirsa ana ekrana don
+const unsigned long IDLE_OPTS[3] = {30000, 60000, 120000};
+const uint8_t BRIGHT_OPTS[3] = {0xCF, 0x50, 0x10};
 const unsigned long LOGO_MOVE_MS = 60000;
 const unsigned long DRAW_MS = 250;
 const unsigned long HELLO_MS = 3000;
@@ -371,7 +373,31 @@ unsigned long bootAt = 0, lastActivity = 0, lastDraw = 0, lastLogoMove = 0;
 bool standby = false, dimmed = false;
 int logoX = 24, logoStep = 8;
 String msgLine1 = "", msgLine2 = "";
+// Sayfalar: 0 ana, 1 sinyal, 2 pil, 3 ayarlar
+const int PAGE_N = 4;
+int page = 0;
+unsigned long pageAt = 0;
+int sigMin = 0, sigMax = -200;
+// Ayarlar (hafizada saklanir)
+int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 cikis
+uint8_t setBright = 0, setIdle = 0;
+bool setClick = true;
+unsigned long idleMs() { return IDLE_OPTS[setIdle]; }
 unsigned long msgUntil = 0;
+
+void applyContrast();
+void startCmd(uint8_t target);
+
+void click() {
+  if (setClick && bzLeft <= 0) buzStart(1, 25, 0);
+}
+
+void goPage(int p) {
+  page = p;
+  pageAt = millis();
+  if (p == 1) { sigMin = 0; sigMax = -200; }
+  if (p == 3) setSel = 0;
+}
 
 void wake() {
   lastActivity = millis();
@@ -579,6 +605,7 @@ void handleButton() {
   if (millis() - rawChange >= STABLE_MS && stable != raw) {
     stable = raw;
     if (stable == HIGH) {
+      // basildi
       pressStart = millis();
       longFired = false;
       ignorePress = (millis() - bootAt < BOOT_IGNORE_MS || waitingCmd);
@@ -597,15 +624,53 @@ void handleButton() {
         showMsg("ALARM", "SUSTURULDU");
       } else if (wasStandby) {
         Serial.println("Ekran uyandi");
+        ignorePress = true;          // uyandiran basis sayfa degistirmez
+        goPage(0);
+      }
+    } else {
+      // birakildi: kisa basis = sonraki sayfa (ayarlarda sonraki secenek)
+      if (!ignorePress && !longFired && !otaActive) {
+        msgUntil = 0;
+        if (page == 3) {
+          setSel++;
+          if (setSel > 3) goPage(0);
+        } else {
+          goPage((page + 1) % PAGE_N);
+        }
+        pageAt = millis();
+        click();
       }
     }
   }
   if (stable == HIGH) lastActivity = millis();
   if (stable == HIGH && !ignorePress && !longFired && millis() - pressStart >= LONG_PRESS_MS) {
     longFired = true;
-    Serial.println("Uzun basis: koruma komutu");
-    startCmd(panelArmed ? 0 : 1);
+    if (page == 0) {
+      Serial.println("Uzun basis: koruma komutu");
+      startCmd(panelArmed ? 0 : 1);
+    } else if (page == 3) {
+      changeSetting();
+    } else {
+      showMsg("KORUMA ICIN", "ANA EKRAN");
+      goPage(0);
+    }
   }
+}
+
+void saveSettings() {
+  prefs.putUChar("bright", setBright);
+  prefs.putUChar("idle", setIdle);
+  prefs.putBool("click", setClick);
+}
+
+void changeSetting() {
+  pageAt = millis();
+  if (setSel == 0) { setBright = (setBright + 1) % 3; applyContrast(); }
+  else if (setSel == 1) setIdle = (setIdle + 1) % 3;
+  else if (setSel == 2) setClick = !setClick;
+  else { goPage(0); return; }
+  saveSettings();
+  buzStart(1, 60, 0);
 }
 
 void handleAlarmSound() {
@@ -766,7 +831,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 24;
+const int FW_VER = 25;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -959,8 +1024,13 @@ void setupBle() {
 void setDim(bool d) {
   if (d == dimmed) return;
   dimmed = d;
-  if (useSH1106) { shCmd(0x81); shCmd(d ? 0x01 : 0xCF); }
-  else { oled.ssd1306_command(SSD1306_SETCONTRAST); oled.ssd1306_command(d ? 0x01 : 0xCF); }
+  applyContrast();
+}
+
+void applyContrast() {
+  uint8_t c = dimmed ? 0x01 : BRIGHT_OPTS[setBright];
+  if (useSH1106) { shCmd(0x81); shCmd(c); }
+  else { oled.ssd1306_command(SSD1306_SETCONTRAST); oled.ssd1306_command(c); }
 }
 
 void centerText(const char* s, int y, int size) {
@@ -1010,6 +1080,88 @@ void drawStatus() {
   else if (panelHiza >= 1) snprintf(lb, sizeof(lb), "%d/5 ZAYIF", panelHiza);
   else snprintf(lb, sizeof(lb), "ISIN YOK");
   centerText(lb, 54, 1);
+}
+
+void pageDots() {
+  for (int i = 0; i < PAGE_N; i++) {
+    int x = 128 - (PAGE_N - i) * 7;
+    if (i == page) oled.fillCircle(x, 60, 2, SSD1306_WHITE);
+    else oled.drawCircle(x, 60, 2, SSD1306_WHITE);
+  }
+}
+
+void drawSignal() {
+  char buf[24];
+  centerText("SINYAL", 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  if (!linkOk) {
+    centerText("PANEL YOK", 26, 2);
+    pageDots();
+    return;
+  }
+  int r = lastRssi;
+  if (r != 0) {
+    if (r < sigMin || sigMin == 0) sigMin = r;
+    if (r > sigMax) sigMax = r;
+  }
+  snprintf(buf, sizeof(buf), "%d dBm", r);
+  centerText(buf, 15, 2);
+  const char* q = r >= -45 ? "MUKEMMEL" : r >= -60 ? "COK IYI" : r >= -70 ? "IYI" : r >= -80 ? "ZAYIF" : "KOPMA SINIRI";
+  centerText(q, 33, 1);
+  // cubuk: -95 bos, -35 dolu
+  int w = constrain((r + 95) * 2, 0, 120);
+  oled.drawRect(4, 43, 120, 6, SSD1306_WHITE);
+  oled.fillRect(4, 43, w, 6, SSD1306_WHITE);
+  oled.setTextSize(1);
+  oled.setCursor(0, 56);
+  if (sigMax > -200) { snprintf(buf, sizeof(buf), "%d/%d", sigMin, sigMax); oled.print(buf); }
+  pageDots();
+}
+
+void drawBattery() {
+  char buf[24];
+  centerText("PIL", 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  int p = batPercent();
+  if (p >= 0) snprintf(buf, sizeof(buf), "%%%d", p);
+  else snprintf(buf, sizeof(buf), "--");
+  centerText(buf, 15, 2);
+  oled.setTextSize(1);
+  oled.setCursor(0, 34);
+  snprintf(buf, sizeof(buf), "Gerilim: %d.%02d V", kbatAvg / 1000, (kbatAvg % 1000) / 10);
+  oled.print(buf);
+  oled.setCursor(0, 44);
+  oled.print(kbatCharging ? "Durum: SARJ OLUYOR" : "Durum: PILDE");
+  oled.setCursor(0, 56);
+  oled.print("Panel: olcum yok");
+  pageDots();
+}
+
+void drawSettings() {
+  char buf[24];
+  snprintf(buf, sizeof(buf), "AYARLAR  v%d", FW_VER);
+  centerText(buf, 0, 1);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  const char* bn[3] = {"YUKSEK", "ORTA", "DUSUK"};
+  const char* in[3] = {"30 SN", "1 DK", "2 DK"};
+  char rows[4][24];
+  snprintf(rows[0], 24, "Parlaklik: %s", bn[setBright]);
+  snprintf(rows[1], 24, "Ekran sure: %s", in[setIdle]);
+  snprintf(rows[2], 24, "Tus sesi: %s", setClick ? "ACIK" : "KAPALI");
+  snprintf(rows[3], 24, "Cikis");
+  oled.setTextSize(1);
+  for (int i = 0; i < 4; i++) {
+    int y = 13 + i * 10;
+    if (i == setSel) {
+      oled.fillRect(0, y - 1, 128, 10, SSD1306_WHITE);
+      oled.setTextColor(SSD1306_BLACK);
+    }
+    oled.setCursor(3, y);
+    oled.print(rows[i]);
+    oled.setTextColor(SSD1306_WHITE);
+  }
+  oled.setCursor(0, 56);
+  oled.print("Kisa:sec Uzun:degis");
 }
 
 void drawAlarm() {
@@ -1080,7 +1232,8 @@ void handleDisplay() {
   if (millis() - bootAt < SPLASH_MS) return;   // acilis logosu ekranda
 
   if (alarming || !linkOk || waitingCmd || millis() < msgUntil) lastActivity = millis();
-  if (!standby && millis() - lastActivity >= IDLE_MS) {
+  if (page != 0 && millis() - pageAt >= PAGE_BACK_MS && stable != HIGH) goPage(0);
+  if (!standby && millis() - lastActivity >= idleMs()) {
     standby = true;
     lastLogoMove = millis();
   }
@@ -1106,7 +1259,10 @@ void handleDisplay() {
     drawLinkLost();
   } else {
     setDim(false);
-    drawStatus();
+    if (page == 1) drawSignal();
+    else if (page == 2) drawBattery();
+    else if (page == 3) drawSettings();
+    else drawStatus();
   }
   show();
 }
@@ -1126,6 +1282,9 @@ void setup() {
   // Ekran tipi: hafizadan oku; acilista buton 3 sn basili tutulursa degistir
   prefs.begin("wavex", false);
   useSH1106 = prefs.getBool("sh1106", false);
+  setBright = prefs.getUChar("bright", 0) % 3;
+  setIdle = prefs.getUChar("idle", 0) % 3;
+  setClick = prefs.getBool("click", true);
   if (digitalRead(BTN_S) == LOW) {
     unsigned long t0 = millis();
     while (digitalRead(BTN_S) == LOW && millis() - t0 < 3000) delay(10);
@@ -1150,6 +1309,7 @@ void setup() {
 
   randomSeed(esp_random());
   nextId = 1 + random(50000);
+  if (oledOk) applyContrast();
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
