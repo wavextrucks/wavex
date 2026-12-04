@@ -1,7 +1,8 @@
 # src/*/*.ino icindeki FW_VER ve "GUNCELLEME NOTU" satirindan fw/manifest.json uretir.
+# Anahtar = klasor adi = cihazin kendi adi (panel, kumanda, kumandac6); uygulama cihazin adina gore secer.
 import re, json, os
 m = {}
-for d in ['panel', 'kumanda']:
+for d in ['panel', 'kumanda', 'kumandac6']:
     p = f'src/{d}/{d}.ino'
     if not os.path.exists(p):
         continue
