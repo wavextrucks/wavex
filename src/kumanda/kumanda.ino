@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Telefondan susturma her alarmi susturur
+// GUNCELLEME NOTU: Pil yuzdesi daha kararli, %10 altinda uyari, sarj gostergesi
+// WAVEX Kumanda v21 = v20 + pil olcumu duzeltmesi: 64 okumanin ortasi + yavas ortalama, LiFePO4 egrisine gore yuzde,
+//   ekrandaki yuzde en az 3 puan degisince guncellenir (24-34 arasi oynama biter). Sarjdayken ekranda "SARJ".
+//   Pil %10 altinda: 4 kisa bip (10 dk'da bir), %5 altinda: 4 kisa bip (2 dk'da bir). Sarjdayken uyari yok.
+//   (Eski pil uyarisi 2 uzun bipti ve "koruma kapandi" sesiyle karisiyordu.)
 // WAVEX Kumanda v20 = v19 + panelden gelen susturma (T_SILENCE) her alarmi susturur; alarm bittikten sonra da.
 // (v19 aciklamasi:) WAVEX Kumanda v19 = v18 + ortak susturma: kumandada susturunca panel ve telefon da susar,
 //   telefondan susturulunca kumanda da susar (WAVEX Panel v4 ile).
@@ -265,13 +269,19 @@ const int STRONG_RSSI = -80;      // kopmadan once ortalama sinyal bundan gucluy
 
 // Kumandanin kendi pili (2x LiFePO4 paralel)
 const float CAL_BAT = 2.0;
-const unsigned long KBAT_READ_MS = 10000;
-const int KBAT_LOW_MV = 3150;
-const int KBAT_CRIT_MV = 3050;
-const int KBAT_HYST_MV = 30;
-const unsigned long KBAT_WARN_REPEAT_MS = 600000;
-const int KBAT_EMPTY_MV = 3000;   // ekrandaki yuzde icin (yaklasik)
-const int KBAT_FULL_MV = 3350;
+const unsigned long KBAT_READ_MS = 5000;        // 5 sn'de bir olc
+const float KBAT_EMA = 0.15f;                   // yavas ortalama (~30 sn zaman sabiti)
+const int KBAT_LOW_PCT = 10;                    // bu yuzdenin altinda uyari
+const int KBAT_CRIT_PCT = 5;                    // bu yuzdenin altinda sik uyari
+const int KBAT_PCT_HYST = 3;                    // ekrandaki yuzde en az bu kadar degisince guncellenir
+const unsigned long KBAT_WARN_REPEAT_MS = 600000;   // %10 altinda 10 dk'da bir
+const unsigned long KBAT_CRIT_REPEAT_MS = 120000;   // %5 altinda 2 dk'da bir
+const int KBAT_CHG_ON_MV = 3450;                // ortalama bunun ustu = sarjda
+const int KBAT_CHG_OFF_MV = 3410;
+// LiFePO4 yuk altinda gerilim -> yuzde (yaklasik egri)
+const int KB_MV[]  = {2900, 3000, 3100, 3150, 3200, 3230, 3250, 3260, 3280, 3300, 3320, 3350, 3400};
+const int KB_PCT[] = {   0,    5,   10,   15,   25,   35,   45,   55,   65,   75,   85,   95,  100};
+const int KB_N = 13;
 
 // ---- Buzzer (bloklamayan) ----
 int bzLeft = 0;
@@ -343,8 +353,9 @@ int cmdTries = 0;
 unsigned long lastCmdTry = 0;
 
 // Kumanda pili
-int kbatHist[4] = {0, 0, 0, 0};
-int kbatCount = 0, kbatIdx = 0, kbatState = 0, kbatAvg = 0;
+float kbatEma = 0;
+int kbatCount = 0, kbatState = 0, kbatAvg = 0, kbatShown = -1;
+bool kbatCharging = false;
 unsigned long lastKbatRead = 0, lastKbatWarn = 0;
 
 // Ekran
@@ -623,20 +634,36 @@ void handleLink() {
 }
 
 int readOwnBatMv() {
-  long sum = 0;
-  for (int i = 0; i < 16; i++) {
-    sum += analogReadMilliVolts(BAT_PIN);
-    delay(1);
+  // 64 okuma, sirala, en dusuk ve en yuksek 16'yi at, ortadaki 32'nin ortalamasi
+  int v[64];
+  for (int i = 0; i < 64; i++) {
+    v[i] = analogReadMilliVolts(BAT_PIN);
+    delayMicroseconds(300);
   }
-  return (int)((sum / 16.0) * CAL_BAT);
+  for (int i = 1; i < 64; i++) {           // basit siralama
+    int x = v[i], j = i - 1;
+    while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; }
+    v[j + 1] = x;
+  }
+  long sum = 0;
+  for (int i = 16; i < 48; i++) sum += v[i];
+  return (int)((sum / 32.0) * CAL_BAT);
+}
+
+int mvToPct(int mv) {
+  if (mv <= KB_MV[0]) return 0;
+  if (mv >= KB_MV[KB_N - 1]) return 100;
+  for (int i = 1; i < KB_N; i++) {
+    if (mv <= KB_MV[i]) {
+      return KB_PCT[i - 1] + (long)(mv - KB_MV[i - 1]) * (KB_PCT[i] - KB_PCT[i - 1]) / (KB_MV[i] - KB_MV[i - 1]);
+    }
+  }
+  return 100;
 }
 
 int batPercent() {
   if (kbatCount == 0) return -1;
-  int p = (int)((long)(kbatAvg - KBAT_EMPTY_MV) * 100 / (KBAT_FULL_MV - KBAT_EMPTY_MV));
-  if (p < 0) p = 0;
-  if (p > 100) p = 100;
-  return p;
+  return kbatShown;
 }
 
 void handleOwnBattery() {
@@ -644,36 +671,39 @@ void handleOwnBattery() {
   lastKbatRead = millis();
 
   int mv = readOwnBatMv();
-  kbatHist[kbatIdx] = mv;
-  kbatIdx = (kbatIdx + 1) % 4;
-  if (kbatCount < 4) kbatCount++;
-  long sum = 0;
-  for (int i = 0; i < kbatCount; i++) sum += kbatHist[i];
-  int avg = sum / kbatCount;
-  kbatAvg = avg;
+  if (kbatCount == 0) kbatEma = mv;
+  else kbatEma += KBAT_EMA * (mv - kbatEma);
+  if (kbatCount < 1000) kbatCount++;
+  kbatAvg = (int)kbatEma;
 
+  // Sarj algilama (sarjda gerilim 3,45 V ustune cikar)
+  if (!kbatCharging && kbatAvg > KBAT_CHG_ON_MV) kbatCharging = true;
+  else if (kbatCharging && kbatAvg < KBAT_CHG_OFF_MV) kbatCharging = false;
+
+  // Ekrandaki yuzde: ilk olcumde dogrudan, sonra en az 3 puan degisince
+  int pct = mvToPct(kbatAvg);
+  if (kbatShown < 0 || kbatCount <= 3) kbatShown = pct;
+  else if (!kbatCharging && abs(pct - kbatShown) >= KBAT_PCT_HYST) kbatShown = pct;
+  else if (kbatCharging && pct > kbatShown + KBAT_PCT_HYST) kbatShown = pct;
+
+  // Uyari durumu: 0 yok, 1 = %10 alti, 2 = %5 alti (geri donus icin 3 puan pay)
   int newState = kbatState;
-  if (avg < KBAT_CRIT_MV) newState = 2;
-  else if (avg < KBAT_LOW_MV) {
-    if (kbatState == 2 && avg < KBAT_CRIT_MV + KBAT_HYST_MV) newState = 2;
-    else newState = 1;
-  } else {
-    if (kbatState >= 1 && avg < KBAT_LOW_MV + KBAT_HYST_MV) newState = kbatState;
-    else newState = 0;
-  }
+  if (kbatCharging) newState = 0;
+  else if (kbatShown < KBAT_CRIT_PCT) newState = 2;
+  else if (kbatShown < KBAT_LOW_PCT) newState = (kbatState == 2 && kbatShown < KBAT_CRIT_PCT + KBAT_PCT_HYST) ? 2 : 1;
+  else if (kbatState >= 1 && kbatShown < KBAT_LOW_PCT + KBAT_PCT_HYST) newState = kbatState;
+  else newState = 0;
 
-  Serial.printf("Kumanda pil: %d mV (ort %d mV, %%%d) | panel sinyal: %d dBm%s\n", mv, avg, batPercent(),
-                lastRssi, linkOk ? "" : " (baglanti yok)");
+  Serial.printf("Kumanda pil: %d mV (ort %d mV, %%%d, ekranda %%%d)%s | panel sinyal: %d dBm%s\n", mv, kbatAvg, pct,
+                kbatShown, kbatCharging ? " SARJDA" : "", lastRssi, linkOk ? "" : " (baglanti yok)");
 
   bool changed = (newState != kbatState);
   kbatState = newState;
-  if (kbatState > 0 && (changed || millis() - lastKbatWarn >= KBAT_WARN_REPEAT_MS)) {
+  unsigned long rep = (kbatState == 2) ? KBAT_CRIT_REPEAT_MS : KBAT_WARN_REPEAT_MS;
+  if (kbatState > 0 && (changed || millis() - lastKbatWarn >= rep)) {
     lastKbatWarn = millis();
-    if (bzLeft <= 0 && !alarming) {
-      if (kbatState == 1) buzStart(2, 800, 300);
-      else buzStart(4, 800, 300);
-    }
-    showMsg("KUMANDA PILI", kbatState == 1 ? "AZALIYOR" : "BITIYOR");
+    if (bzLeft <= 0 && !alarming) buzStart(4, 120, 120);   // 4 kisa bip
+    showMsg("KUMANDA PILI", kbatState == 1 ? "%10 ALTINDA" : "BITIYOR");
     Serial.println("UYARI: Kumanda pili azaliyor, sarj et");
   }
 }
@@ -709,7 +739,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 20;
+const int FW_VER = 21;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -920,7 +950,8 @@ void drawStatus() {
   else snprintf(buf, sizeof(buf), "PANEL YOK");
   oled.print(buf);
   int p = batPercent();
-  if (p >= 0) snprintf(buf, sizeof(buf), "PIL %%%d", p);
+  if (kbatCharging) snprintf(buf, sizeof(buf), "SARJ");
+  else if (p >= 0) snprintf(buf, sizeof(buf), "PIL %%%d", p);
   else snprintf(buf, sizeof(buf), "PIL --");
   oled.setCursor(128 - strlen(buf) * 6, 0);
   oled.print(buf);
