@@ -248,8 +248,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.6';
-const NEWS=['Yeni Ayarlar ekranı: plaka, panel bağlantısı ve panel/kumanda yazılım güncellemesi artık burada.',
+const APP_VER='1.5.7';
+const NEWS=['Yeni kumanda (XIAO C6) desteği: uygulama kumandanın türüne göre doğru yazılımı seçer, eski kumandaya yeni kumandanın yazılımı gitmez.',
+            'Yeni Ayarlar ekranı: plaka, panel bağlantısı ve panel/kumanda yazılım güncellemesi artık burada.',
             'Durum ekranının altındaki pil kutusu ve Ayarlar’daki “Demo veri” düğmesi kaldırıldı.',
             'Plaka artık panelin kendisinde saklanır: bir kez yaz, panele her bağlanışta kendiliğinden gelir (panel yazılımı v7 gerekir).',
             'Geçmiş düzeltmesi: kayıt sayısı artınca liste boş görünüyordu; artık en yeni kayıtlar her zaman gösterilir.',
@@ -604,10 +605,12 @@ async function otaWait(o,pred,ms){
     await new Promise(r=>{o.w=r;setTimeout(()=>{if(o.w===r){o.w=null;r();}},left);});
   }
 }
+// Yazılım dosyası cihazın kendi adına göre seçilir (eski kumanda "kumanda", yeni XIAO C6 kumanda "kumandac6")
+function fwKey(which,o){return which==='panel'?'panel':((o&&o.name)||'kumanda');}
 async function checkUpdate(which){
   const o=which==='panel'?panelOta:kumOta, el=$(which==='panel'?'uPanel':'uKum'), btn=$(which==='panel'?'uPanelBtn':'uKumBtn');
   if(!o)return;
-  const m=await getManifest(), e=m&&m[which];
+  const m=await getManifest(), e=m&&m[fwKey(which,o)];
   if(!e){el.textContent=`Sürüm v${o.ver} · güncelleme bilgisi alınamadı`;if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlı';btn.classList.add('ghost');}return;}
   if(e.ver>o.ver){
     el.textContent=`Sürüm v${o.ver} → yeni v${e.ver}: ${e.note||''}`;
@@ -621,7 +624,7 @@ async function checkUpdate(which){
 }
 async function otaFlash(which){
   if(otaBusy)return;
-  const o=which==='panel'?panelOta:kumOta;const m=await getManifest();const e=m&&m[which];
+  const o=which==='panel'?panelOta:kumOta;const m=await getManifest();const e=m&&o&&m[fwKey(which,o)];
   if(!o||!e)return;
   if(which==='panel'&&S&&S.armed){$('uProgWrap').hidden=false;$('uProgTxt').textContent='Önce sistemi kapat: koruma açıkken panel güncellenmez.';return;}
   otaBusy=true;const pw=$('uProgWrap'),pb=$('uProg'),pt=$('uProgTxt');pw.hidden=false;pb.style.width='0';
