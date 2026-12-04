@@ -1,4 +1,4 @@
-// GUNCELLEME NOTU: Butonla ekranlar arasi gecis (Ana, Sinyal, Pil, Ayarlar) ve ayar menusu
+// GUNCELLEME NOTU: Pil yuzdesi duzeltildi (dususte takili kalmiyor, olcum kalibre edildi)
 // WAVEX Kumanda v22 = v21 + sarjdayken ekranda "SARJ %xx" (tahmini: sarja baslarkenki yuzde + gecen sure,
 //   sarj sonunda 3,58 V ustunde %90'dan %100'e). Sarj disinda yuzde sadece azalir (gerilim oynamasi yuzdeyi artiramaz).
 //   Bluetooth verici gucu en yuksek (+9 dBm).
@@ -273,12 +273,12 @@ const unsigned long HELLO_MS = 3000;
 const int STRONG_RSSI = -80;      // kopmadan once ortalama sinyal bundan gucluyse "PANEL KAPANDI"
 
 // Kumandanin kendi pili (2x LiFePO4 paralel)
-const float CAL_BAT = 2.0;
+const float CAL_BAT = 2.024;      // 4 Ara: ekran 3,29 V / multimetre 3,33 V
 const unsigned long KBAT_READ_MS = 5000;        // 5 sn'de bir olc
-const float KBAT_EMA = 0.15f;                   // yavas ortalama (~30 sn zaman sabiti)
+const float KBAT_EMA = 0.05f;                   // yavas ortalama (~100 sn zaman sabiti)
 const int KBAT_LOW_PCT = 10;                    // bu yuzdenin altinda uyari
 const int KBAT_CRIT_PCT = 5;                    // bu yuzdenin altinda sik uyari
-const int KBAT_PCT_HYST = 3;                    // ekrandaki yuzde en az bu kadar degisince guncellenir
+const int KBAT_PCT_HYST = 5;                    // ekrandaki yuzde en az bu kadar degisince guncellenir
 const unsigned long KBAT_WARN_REPEAT_MS = 600000;   // %10 altinda 10 dk'da bir
 const unsigned long KBAT_CRIT_REPEAT_MS = 120000;   // %5 altinda 2 dk'da bir
 const int KBAT_CHG_ON_MV = 3450;                // ortalama bunun ustu = sarjda
@@ -774,8 +774,8 @@ void handleOwnBattery() {
       if (cv > est) est = cv;
     }
     if ((int)est > kbatShown) kbatShown = (int)est;
-  } else if (pct <= kbatShown - KBAT_PCT_HYST) {
-    kbatShown = pct;   // sarj disinda yuzde sadece azalir
+  } else if (abs(pct - kbatShown) >= KBAT_PCT_HYST) {
+    kbatShown = pct;   // iki yone de izler; 5 puandan kucuk oynamalari gostermez
   }
 
   // Uyari durumu: 0 yok, 1 = %10 alti, 2 = %5 alti (geri donus icin 3 puan pay)
@@ -831,7 +831,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 25;
+const int FW_VER = 26;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
