@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Pil yuzdesi daha kararli, %10 altinda uyari, sarj gostergesi
+// GUNCELLEME NOTU: Pil yuzdesi kararli, sarjda yuzde gosterir, %10 altinda uyari, Bluetooth gucu yuksek
+// WAVEX Kumanda v22 = v21 + sarjdayken ekranda "SARJ %xx" (tahmini: sarja baslarkenki yuzde + gecen sure,
+//   sarj sonunda 3,58 V ustunde %90'dan %100'e). Sarj disinda yuzde sadece azalir (gerilim oynamasi yuzdeyi artiramaz).
+//   Bluetooth verici gucu en yuksek (+9 dBm).
 // WAVEX Kumanda v21 = v20 + pil olcumu duzeltmesi: 64 okumanin ortasi + yavas ortalama, LiFePO4 egrisine gore yuzde,
 //   ekrandaki yuzde en az 3 puan degisince guncellenir (24-34 arasi oynama biter). Sarjdayken ekranda "SARJ".
 //   Pil %10 altinda: 4 kisa bip (10 dk'da bir), %5 altinda: 4 kisa bip (2 dk'da bir). Sarjdayken uyari yok.
@@ -282,6 +285,9 @@ const int KBAT_CHG_OFF_MV = 3410;
 const int KB_MV[]  = {2900, 3000, 3100, 3150, 3200, 3230, 3250, 3260, 3280, 3300, 3320, 3350, 3400};
 const int KB_PCT[] = {   0,    5,   10,   15,   25,   35,   45,   55,   65,   75,   85,   95,  100};
 const int KB_N = 13;
+// Sarj tahmini: 2x2000 mAh, sarj kartindan ~1 A eksi kumandanin ~0,1 A tuketimi -> saatte ~%22
+const float KBAT_CHG_PCT_PER_H = 22.0f;
+const int KBAT_CV_MV = 3580;                    // bu gerilim = sarjin son evresi (%90 ustu)
 
 // ---- Buzzer (bloklamayan) ----
 int bzLeft = 0;
@@ -356,6 +362,8 @@ unsigned long lastCmdTry = 0;
 float kbatEma = 0;
 int kbatCount = 0, kbatState = 0, kbatAvg = 0, kbatShown = -1;
 bool kbatCharging = false;
+int kbatChgStartPct = 0;
+unsigned long kbatChgStart = 0, kbatCvStart = 0;
 unsigned long lastKbatRead = 0, lastKbatWarn = 0;
 
 // Ekran
@@ -676,15 +684,34 @@ void handleOwnBattery() {
   if (kbatCount < 1000) kbatCount++;
   kbatAvg = (int)kbatEma;
 
+  int pct = mvToPct(kbatAvg);
+  if (kbatShown < 0 || kbatCount <= 3) kbatShown = pct;   // ilk olcumler
+
   // Sarj algilama (sarjda gerilim 3,45 V ustune cikar)
+  bool wasCharging = kbatCharging;
   if (!kbatCharging && kbatAvg > KBAT_CHG_ON_MV) kbatCharging = true;
   else if (kbatCharging && kbatAvg < KBAT_CHG_OFF_MV) kbatCharging = false;
+  if (kbatCharging && !wasCharging) {
+    kbatChgStartPct = (kbatCount <= 3) ? 50 : kbatShown;   // sarjda acildiysa baslangic bilinmez: %50 kabul
+    if (kbatCount <= 3) kbatShown = 50;
+    kbatChgStart = millis();
+    kbatCvStart = 0;
+  }
 
-  // Ekrandaki yuzde: ilk olcumde dogrudan, sonra en az 3 puan degisince
-  int pct = mvToPct(kbatAvg);
-  if (kbatShown < 0 || kbatCount <= 3) kbatShown = pct;
-  else if (!kbatCharging && abs(pct - kbatShown) >= KBAT_PCT_HYST) kbatShown = pct;
-  else if (kbatCharging && pct > kbatShown + KBAT_PCT_HYST) kbatShown = pct;
+  if (kbatCharging) {
+    // Tahmini sarj yuzdesi
+    float est = kbatChgStartPct + (millis() - kbatChgStart) / 3600000.0f * KBAT_CHG_PCT_PER_H;
+    if (est > 99) est = 99;
+    if (kbatAvg >= KBAT_CV_MV) {
+      if (kbatCvStart == 0) kbatCvStart = millis();
+      float cv = 90 + (millis() - kbatCvStart) / 180000.0f;   // son evre: 3 dk'da 1 puan
+      if (cv > 100) cv = 100;
+      if (cv > est) est = cv;
+    }
+    if ((int)est > kbatShown) kbatShown = (int)est;
+  } else if (pct <= kbatShown - KBAT_PCT_HYST) {
+    kbatShown = pct;   // sarj disinda yuzde sadece azalir
+  }
 
   // Uyari durumu: 0 yok, 1 = %10 alti, 2 = %5 alti (geri donus icin 3 puan pay)
   int newState = kbatState;
@@ -739,7 +766,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 21;
+const int FW_VER = 22;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -917,6 +944,9 @@ class KSrvCb : public BLEServerCallbacks {
 
 void setupBle() {
   BLEDevice::init("WAVEX-Kumanda");
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_DEFAULT);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_SCAN);
   BLEDevice::setMTU(517);
   BLEServer *srv = BLEDevice::createServer();
   srv->setCallbacks(new KSrvCb());
@@ -950,7 +980,7 @@ void drawStatus() {
   else snprintf(buf, sizeof(buf), "PANEL YOK");
   oled.print(buf);
   int p = batPercent();
-  if (kbatCharging) snprintf(buf, sizeof(buf), "SARJ");
+  if (kbatCharging) snprintf(buf, sizeof(buf), "SARJ %%%d", p < 0 ? 0 : p);
   else if (p >= 0) snprintf(buf, sizeof(buf), "PIL %%%d", p);
   else snprintf(buf, sizeof(buf), "PIL --");
   oled.setCursor(128 - strlen(buf) * 6, 0);
