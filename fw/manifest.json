@@ -5,13 +5,13 @@
   "note": "Guncelleme sirasinda kumandaya haber verir (kumanda bip calmaz)"
  },
  "kumanda": {
-  "ver": 27,
+  "ver": 28,
   "file": "fw/kumanda.bin",
-  "note": "Guncelleme sirasinda baglanti koptu bipi calmaz"
+  "note": "Bipli her olay ekranda kalir, okundu denene kadar saklanir; Gecmis sayfasi"
  },
  "kumandac6": {
-  "ver": 27,
+  "ver": 28,
   "file": "fw/kumandac6.bin",
-  "note": "Yeni kumanda (XIAO ESP32-C6): INA219 ile pil yuzdesi, guncellemede baglanti bipi yok"
+  "note": "Bipli her olay ekranda kalir, okundu denene kadar saklanir; Gecmis sayfasi"
  }
 }
