@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)
+// GUNCELLEME NOTU: Guncelleme sirasinda kumandaya haber verir (kumanda bip calmaz)
+// WAVEX Panel v11 = v10 + guncelleme surerken durum mesajinda 64 biti: kumanda (v27+) baglanti kopunca bip calmaz,
+//   "PANEL GUNCELLENIYOR" yazar.
+// (v10 notu:) Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)
 // WAVEX Panel v8 = v7 + Bluetooth verici gucu en yuksek (+9 dBm, telefon baglantisi daha uzaktan) +
 //   olay listesi (OLAYLAR) 500 bayti gecmez: sigmayan en eski kayitlar gonderilmez (eskiden liste yarim gelip bos gorunuyordu).
 // WAVEX Panel v7 = v6 + arac plakasi panel hafizasinda (BLE PLAKA b6a10005, uygulama okur/yazar).
@@ -246,8 +249,11 @@ void sendMsg(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
   esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
 }
 
+extern bool otaActive;
+
 void sendStatus() {
-  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2) | ((alarmId && alarmSilenced) ? 32 : 0);
+  uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2) | ((alarmId && alarmSilenced) ? 32 : 0) |
+                  (otaActive ? 64 : 0);
   sendMsg(T_STATUS, armed ? 1 : 0, flags, alarmId);
   lastStatus = millis();
 }
@@ -374,7 +380,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 10;
+const int FW_VER = 11;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
