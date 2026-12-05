@@ -10,8 +10,8 @@
   "note": "Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis \"PANEL KAPANDI\" alarmi caldirmaz)"
  },
  "kumandac6": {
-  "ver": 28,
+  "ver": 29,
   "file": "fw/kumandac6.bin",
-  "note": "Bipli her olay ekranda kalir, okundu denene kadar saklanir; Gecmis sayfasi"
+  "note": "Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis \"PANEL KAPANDI\" alarmi caldirmaz)"
  }
 }
