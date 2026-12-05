@@ -1,4 +1,4 @@
-// GUNCELLEME NOTU: Bipli her olay ekranda kalir, okundu denene kadar saklanir; Gecmis sayfasi
+// GUNCELLEME NOTU: Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis "PANEL KAPANDI" alarmi caldirmaz)
 // WAVEX Kumanda C6 v28 = v27 + OKUNMAMIS OLAYLAR ve GECMIS (eski kumanda v28 ile ayni):
 //   Bip calan her olay (alarm, panel kapandi, menzil disi, pil uyarisi...) kaydedilir. Kumanda yaninda
 //   degilken olduysa ekranda "OKUNMAMIS" olarak kalir; kisa basinca okundu sayilir, siradakine gecer.
@@ -306,7 +306,7 @@ const unsigned long STABLE_MS = 50;
 const unsigned long BOOT_IGNORE_MS = 3000;
 const unsigned long ACK_WAIT_MS = 700;
 const int MAX_TRIES = 3;
-const unsigned long LINK_LOST_MS = 5000;
+const unsigned long LINK_LOST_MS = 15000;   // 5 Ara: 5 sn kisa kesintide yanlis sabotaj alarmi caldi
 const unsigned long LINK_WARN_REPEAT_MS = 30000;
 const unsigned long ALARM_BEEP_MS = 1500;
 const unsigned long SPLASH_MS = 2000;
@@ -1055,7 +1055,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 28;
+const int FW_VER = 29;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
