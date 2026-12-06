@@ -5,13 +5,13 @@
   "note": "Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)"
  },
  "kumanda": {
-  "ver": 30,
+  "ver": 31,
   "file": "fw/kumanda.bin",
-  "note": "Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar"
+  "note": "Koruma acikken LED ruzgar turbini ikaz lambasi gibi yavasca parlayip soner"
  },
  "kumandac6": {
-  "ver": 30,
+  "ver": 31,
   "file": "fw/kumandac6.bin",
-  "note": "Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar"
+  "note": "Koruma acikken LED ruzgar turbini ikaz lambasi gibi yavasca parlayip soner"
  }
 }
