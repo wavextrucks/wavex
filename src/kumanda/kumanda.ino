@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Koruma acikken LED ruzgar turbini ikaz lambasi gibi yavasca parlayip soner
+// GUNCELLEME NOTU: Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez
+// WAVEX Kumanda v32 = v31 + kumanda her acilista neden yeniden basladigini Gecmis'e yazar (dugmeyle acildi /
+//   GUC DUSTU / YAZILIM HATASI / DONMA / GUNCELLEME). Beklenmedik yeniden baslama OKUNMAMIS olarak ekranda kalir.
+//   Gecmis (son 20 olay) kalici hafizada tutulur; kapanip acilinca silinmez, eski olaylar "ONC" (onceki acilis) yazar.
 // WAVEX Kumanda v31 = v30 + koruma acikken LED: sonuk bekler, 3 sn'de bir ~1 sn icinde yavasca parlayip
 //   tekrar sonuklesir (ruzgar turbini ikaz lambasi gibi; eskiden koruma acikken LED sonuktu). LED PWM ile surulur.
 // (v30 notu:) Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar
@@ -430,18 +433,22 @@ void wake() {
 
 // ---- Olay gecmisi (bipli her olay) ----
 enum { EV_ALARM = 1, EV_PANEL_OFF, EV_RANGE, EV_LINK_BACK, EV_BAT_LOW, EV_BAT_CRIT, EV_ARMED, EV_ARMED_WEAK,
-       EV_DISARMED, EV_ARM_FAIL, EV_NO_REPLY, EV_UPD_FAIL, EV_REMOTE_ON, EV_REMOTE_OFF };
-struct Ev { uint8_t type; uint8_t count; bool unread; unsigned long at, last; };
+       EV_DISARMED, EV_ARM_FAIL, EV_NO_REPLY, EV_UPD_FAIL, EV_REMOTE_ON, EV_REMOTE_OFF,
+       EV_RST_POWER, EV_RST_BROWNOUT, EV_RST_PANIC, EV_RST_WDT, EV_RST_SW, EV_RST_OTHER };
+struct Ev { uint8_t type; uint8_t count; bool unread; uint8_t prev; unsigned long at, last; };   // prev=1: onceki acilistan
 const int EV_N = 20;
 const unsigned long EV_MERGE_MS = 1800000UL;   // ayni olay 30 dk icinde tekrarlarsa tek satir (x2, x3...)
 Ev evs[EV_N];          // evs[0] en yeni
 int evCount = 0;
+bool evDirty = false;            // gecmis degisti, kalici hafizaya yazilacak
+unsigned long evDirtyAt = 0;
+const uint8_t EV_STORE_VER = 1;
 
 void wake();
 
 void addEvent(uint8_t type, bool unread) {
   unsigned long now = millis();
-  if (evCount > 0 && evs[0].type == type && evs[0].unread == unread && now - evs[0].last < EV_MERGE_MS) {
+  if (evCount > 0 && !evs[0].prev && evs[0].type == type && evs[0].unread == unread && now - evs[0].last < EV_MERGE_MS) {
     if (evs[0].count < 99) evs[0].count++;
     evs[0].last = now;
   } else {
@@ -449,11 +456,46 @@ void addEvent(uint8_t type, bool unread) {
     evs[0].type = type;
     evs[0].count = 1;
     evs[0].unread = unread;
+    evs[0].prev = 0;
     evs[0].at = now;
     evs[0].last = now;
     if (evCount < EV_N) evCount++;
   }
   if (unread) wake();
+  evDirty = true;
+  evDirtyAt = millis();
+}
+
+// Gecmisi kalici hafizaya yaz (loop icinden, en fazla 2 sn gecikmeyle; flash yazimi radyo islerini bolmesin)
+void handleEvStore() {
+  if (!evDirty || millis() - evDirtyAt < 2000) return;
+  evDirty = false;
+  prefs.putUChar("evv", EV_STORE_VER);
+  prefs.putUChar("evn", (uint8_t)evCount);
+  if (evCount > 0) prefs.putBytes("evs", evs, sizeof(Ev) * evCount);
+}
+
+// Acilista: onceki gecmisi geri yukle, sonra yeniden baslama sebebini olay olarak ekle
+void loadEvents() {
+  int n = prefs.getUChar("evn", 0);
+  if (prefs.getUChar("evv", 0) == EV_STORE_VER && n > 0 && n <= EV_N &&
+      prefs.getBytesLength("evs") == sizeof(Ev) * n) {
+    prefs.getBytes("evs", evs, sizeof(Ev) * n);
+    evCount = n;
+    for (int i = 0; i < evCount; i++) evs[i].prev = 1;
+  }
+  esp_reset_reason_t r = esp_reset_reason();
+  uint8_t t; bool unread = true;
+  switch (r) {
+    case ESP_RST_POWERON:  t = EV_RST_POWER;    unread = false; break;   // dugmeyle acildi (normal)
+    case ESP_RST_SW:       t = EV_RST_SW;       unread = false; break;   // guncelleme sonrasi
+    case ESP_RST_BROWNOUT: t = EV_RST_BROWNOUT; break;
+    case ESP_RST_PANIC:    t = EV_RST_PANIC;    break;
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: t = EV_RST_WDT; break;
+    default:               t = EV_RST_OTHER;    break;
+  }
+  Serial.printf("Yeniden baslama sebebi: %d\n", (int)r);
+  addEvent(t, unread);
 }
 
 int unreadCount() {
@@ -468,7 +510,7 @@ int firstUnread() {   // en yeni okunmamis
 }
 
 void markRead(uint8_t type) {   // bu turdeki en yeni okunmamis olayi okundu say
-  for (int i = 0; i < evCount; i++) if (evs[i].type == type && evs[i].unread) { evs[i].unread = false; return; }
+  for (int i = 0; i < evCount; i++) if (evs[i].type == type && evs[i].unread) { evs[i].unread = false; evDirty = true; evDirtyAt = millis(); return; }
 }
 
 // Ekran yazilari: iki satir (buyuk/kucuk) ve gecmis icin kisa ad
@@ -488,6 +530,12 @@ void evText(uint8_t t, const char *&l1, const char *&l2, const char *&sh) {
     case EV_UPD_FAIL:   l1 = "PANEL";        l2 = "DONMEDI";            sh = "PANEL DONMEDI"; break;
     case EV_REMOTE_ON:  l1 = "KORUMA ACILDI"; l2 = "(telefondan)";      sh = "TEL. ACTI"; break;
     case EV_REMOTE_OFF: l1 = "KORUMA KAPANDI"; l2 = "(telefondan)";     sh = "TEL. KAPATTI"; break;
+    case EV_RST_POWER:    l1 = "KUMANDA";  l2 = "ACILDI";                sh = "ACILDI"; break;
+    case EV_RST_SW:       l1 = "YENIDEN";  l2 = "BASLADI: GUNCELLEME";   sh = "RST:GUNCELLEME"; break;
+    case EV_RST_BROWNOUT: l1 = "YENIDEN";  l2 = "BASLADI: GUC DUSTU";    sh = "RST:GUC DUSTU"; break;
+    case EV_RST_PANIC:    l1 = "YENIDEN";  l2 = "BASLADI: YAZILIM HATA"; sh = "RST:YAZILIM"; break;
+    case EV_RST_WDT:      l1 = "YENIDEN";  l2 = "BASLADI: DONMA";        sh = "RST:DONMA"; break;
+    case EV_RST_OTHER:    l1 = "YENIDEN";  l2 = "BASLADI: SEBEP ?";      sh = "RST:DIGER"; break;
     default:            l1 = "OLAY";         l2 = "";                   sh = "OLAY"; break;
   }
 }
@@ -749,6 +797,8 @@ void handleButton() {
         // okunmamis olay ekranda: okundu say, siradakini goster
         int i = firstUnread();
         evs[i].unread = false;
+        evDirty = true;
+        evDirtyAt = millis();
         Serial.printf("Olay okundu (kalan %d)\n", unreadCount());
         click();
       } else if (!ignorePress && !longFired) {
@@ -997,7 +1047,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumanda";
-const int FW_VER = 31;
+const int FW_VER = 32;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1393,7 +1443,8 @@ void drawUnread() {
   oled.setTextColor(SSD1306_WHITE);
   centerText(l1, 14, strlen(l1) * 12 <= 124 ? 2 : 1);
   centerText(l2, 32, 1);
-  agoText(evs[i].at, buf, sizeof(buf), false);
+  if (evs[i].prev) snprintf(buf, sizeof(buf), "onceki acilista");
+  else agoText(evs[i].at, buf, sizeof(buf), false);
   if (evs[i].count > 1) {
     char b2[32];
     snprintf(b2, sizeof(b2), "%s x%d", buf, evs[i].count);
@@ -1416,7 +1467,8 @@ void drawHistory() {
   for (int i = 0; i < evCount && i < 4; i++) {
     const char *l1, *l2, *sh;
     evText(evs[i].type, l1, l2, sh);
-    agoText(evs[i].at, ago, sizeof(ago), true);
+    if (evs[i].prev) snprintf(ago, sizeof(ago), "ONC");
+    else agoText(evs[i].at, ago, sizeof(ago), true);
     if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s%s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
     else snprintf(buf, sizeof(buf), "%c%-5s%s", evs[i].unread ? '*' : ' ', ago, sh);
     buf[21] = 0;
@@ -1516,6 +1568,7 @@ void setup() {
   setIdle = prefs.getUChar("idle", 0) % 3;
   setClick = prefs.getBool("click", true);
   setSilent = prefs.getBool("silent", false);
+  loadEvents();
   if (digitalRead(BTN_S) == LOW) {
     unsigned long t0 = millis();
     while (digitalRead(BTN_S) == LOW && millis() - t0 < 3000) delay(10);
@@ -1581,5 +1634,6 @@ void loop() {
   buzUpdate();
   handleOwnBattery();
   handleLed();
+  handleEvStore();
   handleDisplay();
 }
