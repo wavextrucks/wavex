@@ -144,7 +144,7 @@ to{color:#1a0002;filter:none}}
 </style>
 </head>
 <body>
-<div id="splash" role="img" aria-label="WAVEX – her zaman güvende"><i class="bg"></i><div class="hero"><div class="zoom"><img src="splash.jpg?v=152" alt=""></div><i class="shade"></i><svg class="hud" viewBox="0 0 200 200" aria-hidden="true" fill="none" stroke-linecap="round"><g class="h1"><circle cx="100" cy="100" r="92" stroke="#ff7a1a" stroke-width=".8" stroke-dasharray="40 14 6 14" opacity=".7"/></g><g class="h2"><circle cx="100" cy="100" r="80" stroke="#ff9a3c" stroke-width="2" stroke-dasharray="70 180" opacity=".55"/><circle cx="100" cy="100" r="80" stroke="#ff9a3c" stroke-width="2" stroke-dasharray="20 230" stroke-dashoffset="-125" opacity=".55"/></g><g class="h3"><circle cx="100" cy="100" r="97" stroke="#ff7a1a" stroke-width="3" stroke-dasharray="1 9" opacity=".5"/></g></svg><i class="scan"></i></div>
+<div id="splash" style="display:none" role="img" aria-label="WAVEX – her zaman güvende"><i class="bg"></i><div class="hero"><div class="zoom"><img src="splash.jpg?v=152" alt=""></div><i class="shade"></i><svg class="hud" viewBox="0 0 200 200" aria-hidden="true" fill="none" stroke-linecap="round"><g class="h1"><circle cx="100" cy="100" r="92" stroke="#ff7a1a" stroke-width=".8" stroke-dasharray="40 14 6 14" opacity=".7"/></g><g class="h2"><circle cx="100" cy="100" r="80" stroke="#ff9a3c" stroke-width="2" stroke-dasharray="70 180" opacity=".55"/><circle cx="100" cy="100" r="80" stroke="#ff9a3c" stroke-width="2" stroke-dasharray="20 230" stroke-dashoffset="-125" opacity=".55"/></g><g class="h3"><circle cx="100" cy="100" r="97" stroke="#ff7a1a" stroke-width="3" stroke-dasharray="1 9" opacity=".5"/></g></svg><i class="scan"></i></div>
 <div class="txt"><div class="word">WAVEX</div><div class="slogan">HER ZAMAN <b>GÜVENDE</b></div><div class="tag" lang="en">TRAILER SECURITY SYSTEMS</div></div></div>
 <div class="wrap" id="app">
   <header>
@@ -248,8 +248,11 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.7';
-const NEWS=['Yeni kumanda (XIAO C6) desteği: uygulama kumandanın türüne göre doğru yazılımı seçer, eski kumandaya yeni kumandanın yazılımı gitmez.',
+const APP_VER='1.5.8';
+const NEWS=['Karşılama ekranı şimdilik kaldırıldı: uygulama doğrudan açılır.',
+            'Kumandaya sessiz mod (kumanda v30): Ayarlar > Ses. Hırsızlık alarmı sessizde de çalar.',
+            'Panel v12: koruma açıkken mavi LED polis lambası gibi 3 kez çakar.',
+            'Yeni kumanda (XIAO C6) desteği: uygulama kumandanın türüne göre doğru yazılımı seçer, eski kumandaya yeni kumandanın yazılımı gitmez.',
             'Yeni Ayarlar ekranı: plaka, panel bağlantısı ve panel/kumanda yazılım güncellemesi artık burada.',
             'Durum ekranının altındaki pil kutusu ve Ayarlar’daki “Demo veri” düğmesi kaldırıldı.',
             'Plaka artık panelin kendisinde saklanır: bir kez yaz, panele her bağlanışta kendiliğinden gelir (panel yazılımı v7 gerekir).',
@@ -677,7 +680,8 @@ if(store.get('seenVer','')!==APP_VER){
 }
 $('newsOk').addEventListener('click',()=>{$('news').classList.remove('on');store.set('seenVer',APP_VER);});
 $('verTxt').textContent='Uygulama v'+APP_VER+' · panel bağlantısı Bluetooth (BLE)';
-(()=>{const sp=$('splash');if(!sp)return;const end=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),700);};const t=setTimeout(end,6800);sp.addEventListener('click',()=>{clearTimeout(t);end();});})();
+// Karsilama ekrani simdilik kapali (geri acmak icin: div'deki display:none ve bu satir)
+(()=>{const sp=$('splash');if(sp)sp.remove();})();
 
 render();
 }
