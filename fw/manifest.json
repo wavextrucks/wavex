@@ -1,17 +1,17 @@
 {
  "panel": {
-  "ver": 11,
+  "ver": 12,
   "file": "fw/panel.bin",
-  "note": "Guncelleme sirasinda kumandaya haber verir (kumanda bip calmaz)"
+  "note": "Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)"
  },
  "kumanda": {
-  "ver": 29,
+  "ver": 30,
   "file": "fw/kumanda.bin",
-  "note": "Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis \"PANEL KAPANDI\" alarmi caldirmaz)"
+  "note": "Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar"
  },
  "kumandac6": {
-  "ver": 29,
+  "ver": 30,
   "file": "fw/kumandac6.bin",
-  "note": "Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis \"PANEL KAPANDI\" alarmi caldirmaz)"
+  "note": "Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar"
  }
 }
