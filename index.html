@@ -73,7 +73,7 @@ h2{font-size:16px;font-weight:500;color:var(--mut);margin:24px 0 10px}
 .btn.ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 /* history */
-.ev{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ev{display:grid;grid-template-columns:5.6em minmax(0,1fr);gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .ev:last-child{border-bottom:0}
 .ev time{font-weight:700;font-size:18px;white-space:nowrap}
 .ev b{display:block;font-size:17px}.ev span{color:var(--mut);font-size:14px}
@@ -248,8 +248,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.8';
-const NEWS=['Karşılama ekranı şimdilik kaldırıldı: uygulama doğrudan açılır.',
+const APP_VER='1.5.9';
+const NEWS=['Saatler 12 saat düzeninde gösterilir (örnek: 4:48 PM).',
+            'Karşılama ekranı şimdilik kaldırıldı: uygulama doğrudan açılır.',
             'Kumandaya sessiz mod (kumanda v30): Ayarlar > Ses. Hırsızlık alarmı sessizde de çalar.',
             'Panel v12: koruma açıkken mavi LED polis lambası gibi 3 kez çakar.',
             'Yeni kumanda (XIAO C6) desteği: uygulama kumandanın türüne göre doğru yazılımı seçer, eski kumandaya yeni kumandanın yazılımı gitmez.',
@@ -311,7 +312,7 @@ const NONE=255;
 const beamName=i=>BEAMS[i]||('Işın '+(i+1));
 const installed=()=>S?S.h.map((h,i)=>[h,i]).filter(x=>x[0]!==NONE):[];
 let selBeam=-1;
-const hhmm=d=>d.toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});
+const hhmm=d=>{let h=d.getHours();const m=String(d.getMinutes()).padStart(2,'0'),ap=h<12?'AM':'PM';h=h%12||12;return h+':'+m+' '+ap;};  // 12 saat (AM/PM)
 
 function renderConn(){
   const plate=store.get('plate','');
