@@ -5,13 +5,13 @@
   "note": "Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)"
  },
  "kumanda": {
-  "ver": 31,
+  "ver": 32,
   "file": "fw/kumanda.bin",
-  "note": "Koruma acikken LED ruzgar turbini ikaz lambasi gibi yavasca parlayip soner"
+  "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 31,
+  "ver": 32,
   "file": "fw/kumandac6.bin",
-  "note": "Koruma acikken LED ruzgar turbini ikaz lambasi gibi yavasca parlayip soner"
+  "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  }
 }
