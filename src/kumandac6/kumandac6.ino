@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis "PANEL KAPANDI" alarmi caldirmaz)
+// GUNCELLEME NOTU: Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar
+// WAVEX Kumanda C6 v30 = v29 + SESSIZ MOD: Ayarlar sayfasinda "Ses: NORMAL/SESSIZ". Sessizde tus sesi,
+//   baglanti/menzil bipleri, pil uyarisi ve onay bipleri calmaz. Hirsizlik alarmi ve koruma acikken
+//   "PANEL KAPANDI" alarmi yine calar. Ayar hafizada saklanir.
+// (v29 notu:) Panelden 15 sn ses gelmezse kopma sayilir (kisa telsiz kesintisi yanlis "PANEL KAPANDI" alarmi caldirmaz)
 // WAVEX Kumanda C6 v28 = v27 + OKUNMAMIS OLAYLAR ve GECMIS (eski kumanda v28 ile ayni):
 //   Bip calan her olay (alarm, panel kapandi, menzil disi, pil uyarisi...) kaydedilir. Kumanda yaninda
 //   degilken olduysa ekranda "OKUNMAMIS" olarak kalir; kisa basinca okundu sayilir, siradakine gecer.
@@ -345,7 +349,12 @@ bool bzOn = false;
 unsigned long bzNext = 0;
 int bzOnMs = 0, bzOffMs = 0;
 
+// Sessiz mod: alarm disindaki butun bipler susar
+extern bool alarming;
+bool setSilent = false;
+
 void buzStart(int n, int onMs, int offMs) {
+  if (setSilent && !alarming) return;
   bzLeft = n;
   bzOnMs = onMs;
   bzOffMs = offMs;
@@ -432,7 +441,7 @@ int page = 0;
 unsigned long pageAt = 0;
 int sigMin = 0, sigMax = -200;
 // Ayarlar (hafizada saklanir)
-int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 cikis
+int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 ses (sessiz mod), 4 cikis
 uint8_t setBright = 0, setIdle = 0;
 bool setClick = true;
 unsigned long idleMs() { return IDLE_OPTS[setIdle]; }
@@ -784,7 +793,7 @@ void handleButton() {
         msgUntil = 0;
         if (page == PG_SET) {
           setSel++;
-          if (setSel > 3) goPage(0);
+          if (setSel > 4) goPage(0);
         } else {
           goPage((page + 1) % PAGE_N);
         }
@@ -812,6 +821,7 @@ void saveSettings() {
   prefs.putUChar("bright", setBright);
   prefs.putUChar("idle", setIdle);
   prefs.putBool("click", setClick);
+  prefs.putBool("silent", setSilent);
 }
 
 void changeSetting() {
@@ -819,6 +829,7 @@ void changeSetting() {
   if (setSel == 0) { setBright = (setBright + 1) % 3; applyContrast(); }
   else if (setSel == 1) setIdle = (setIdle + 1) % 3;
   else if (setSel == 2) setClick = !setClick;
+  else if (setSel == 3) setSilent = !setSilent;
   else { goPage(0); return; }
   saveSettings();
   buzStart(1, 60, 0);
@@ -1055,7 +1066,7 @@ void handleLed() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 29;
+const int FW_VER = 30;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1374,23 +1385,24 @@ void drawSettings() {
   oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
   const char* bn[3] = {"YUKSEK", "ORTA", "DUSUK"};
   const char* in[3] = {"30 SN", "1 DK", "2 DK"};
-  char rows[4][24];
+  char rows[5][24];
   snprintf(rows[0], 24, "Parlaklik: %s", bn[setBright]);
   snprintf(rows[1], 24, "Ekran sure: %s", in[setIdle]);
   snprintf(rows[2], 24, "Tus sesi: %s", setClick ? "ACIK" : "KAPALI");
-  snprintf(rows[3], 24, "Cikis");
+  snprintf(rows[3], 24, "Ses: %s", setSilent ? "SESSIZ" : "NORMAL");
+  snprintf(rows[4], 24, "Cikis");
   oled.setTextSize(1);
-  for (int i = 0; i < 4; i++) {
-    int y = 13 + i * 10;
+  for (int i = 0; i < 5; i++) {
+    int y = 12 + i * 9;
     if (i == setSel) {
-      oled.fillRect(0, y - 1, 128, 10, SSD1306_WHITE);
+      oled.fillRect(0, y - 1, 128, 9, SSD1306_WHITE);
       oled.setTextColor(SSD1306_BLACK);
     }
     oled.setCursor(3, y);
     oled.print(rows[i]);
     oled.setTextColor(SSD1306_WHITE);
   }
-  oled.setCursor(0, 56);
+  oled.setCursor(0, 57);
   oled.print("Kisa:sec Uzun:degis");
 }
 
@@ -1581,6 +1593,7 @@ void setup() {
   setBright = prefs.getUChar("bright", 0) % 3;
   setIdle = prefs.getUChar("idle", 0) % 3;
   setClick = prefs.getBool("click", true);
+  setSilent = prefs.getBool("silent", false);
   if (digitalRead(BTN_S) == LOW) {
     unsigned long t0 = millis();
     while (digitalRead(BTN_S) == LOW && millis() - t0 < 3000) delay(10);
