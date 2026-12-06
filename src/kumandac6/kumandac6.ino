@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar
+// GUNCELLEME NOTU: Koruma acikken LED ruzgar turbini ikaz lambasi gibi yavasca parlayip soner
+// WAVEX Kumanda C6 v31 = v30 + koruma acikken LED: sonuk bekler, 3 sn'de bir ~1 sn icinde yavasca parlayip
+//   tekrar sonuklesir (ruzgar turbini ikaz lambasi gibi; eskiden koruma acikken LED sonuktu). LED PWM ile surulur.
+// (v30 notu:) Sessiz mod eklendi (Ayarlar > Ses): alarm yine calar, diger bipler susar
 // WAVEX Kumanda C6 v30 = v29 + SESSIZ MOD: Ayarlar sayfasinda "Ses: NORMAL/SESSIZ". Sessizde tus sesi,
 //   baglanti/menzil bipleri, pil uyarisi ve onay bipleri calmaz. Hirsizlik alarmi ve koruma acikken
 //   "PANEL KAPANDI" alarmi yine calar. Ayar hafizada saklanir.
@@ -1046,27 +1049,43 @@ void handleHello() {
   esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
 }
 
+// LED parlakligi 0 (sonuk) .. 255 (tam). PWM ile surulur.
+void ledOut(int lvl) {
+  if (lvl < 0) lvl = 0;
+  if (lvl > 255) lvl = 255;
+  ledcWrite(LED, 255 - lvl);
+}
+
+// Koruma acikken: ruzgar turbini ikaz lambasi gibi. Sonuk bekler, 3 sn'de bir ~1 sn icinde parlayip soner.
+const int BREATH_PERIOD_MS = 3000, BREATH_RISE_MS = 1000, BREATH_DIM = 6;
+int breathLevel() {
+  unsigned long t = millis() % BREATH_PERIOD_MS;
+  if (t >= (unsigned long)BREATH_RISE_MS) return BREATH_DIM;
+  float s = sinf(3.14159265f * (float)t / BREATH_RISE_MS);   // 0 -> 1 -> 0
+  return BREATH_DIM + (int)((255 - BREATH_DIM) * s * s);
+}
+
 void handleLed() {
   if (alarming) {
-    digitalWrite(LED, LED_ON);
+    ledOut(255);
   } else if (firstUnread() >= 0) {
     unsigned long t = millis() % 2000;
-    digitalWrite(LED, (t < 100 || (t >= 250 && t < 350)) ? LED_ON : LED_OFF);
+    ledOut((t < 100 || (t >= 250 && t < 350)) ? 255 : 0);
   } else if (!linkOk) {
     if (millis() - lastBlink >= 500) {
       lastBlink = millis();
       blinkState = !blinkState;
     }
-    digitalWrite(LED, blinkState ? LED_ON : LED_OFF);
+    ledOut(blinkState ? 255 : 0);
   } else if (!panelArmed) {
-    digitalWrite(LED, (millis() % 3000) < 100 ? LED_ON : LED_OFF);
+    ledOut((millis() % 3000) < 100 ? 255 : 0);
   } else {
-    digitalWrite(LED, LED_OFF);
+    ledOut(breathLevel());
   }
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 30;
+const int FW_VER = 31;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1580,7 +1599,8 @@ void setup() {
   digitalWrite(ANT_SEL, HIGH);
 
   pinMode(LED, OUTPUT);
-  digitalWrite(LED, LED_OFF);
+  ledcAttach(LED, 5000, 8);   // LED PWM ile (koruma acikken yavas parlama)
+  ledOut(0);
   pinMode(BUZ, OUTPUT);
   digitalWrite(BUZ, LOW);
   pinMode(BTN_S, INPUT_PULLUP);
@@ -1627,7 +1647,8 @@ void setup() {
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() != ESP_OK) {
     Serial.println("HATA: ESP-NOW baslatilamadi");
-    while (true) { digitalWrite(LED, !digitalRead(LED)); delay(100); }
+    bool e = false;
+    while (true) { e = !e; ledOut(e ? 255 : 0); delay(100); }
   }
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, BCAST, 6);
