@@ -1,4 +1,6 @@
-// GUNCELLEME NOTU: Guncelleme sirasinda kumandaya haber verir (kumanda bip calmaz)
+// GUNCELLEME NOTU: Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)
+// WAVEX Panel v12 = v11 + KURULU iken LED: 3 hizli cakma (0,1 sn) + 0,5 sn ara, surekli tekrar.
+//   (Karttaki kirmizi LED guc lambasidir, yazilimla kontrol edilemez; kirmizi+mavi duzen PCB'de.)
 // WAVEX Panel v11 = v10 + guncelleme surerken durum mesajinda 64 biti: kumanda (v27+) baglanti kopunca bip calmaz,
 //   "PANEL GUNCELLENIYOR" yazar.
 // (v10 notu:) Yayin gucu ayari geri alindi (varsayilan 19.5 dBm)
@@ -39,7 +41,7 @@
 //   Koruma durumu hafizaya yazilir: elektrik kesilip gelirse panel KORUMA ACIK olarak geri acilir.
 //   Komutlar kumandadan (ESP-NOW) ya da telefondan (Bluetooth) gelebilir.
 // Panel LED'i:
-//   KAPALI: HIZA 3+ ise surekli, 1-2 ise yavas yanip soner, 0 ise soner | KURULU: surekli | ALARM: hizli yanip soner
+//   KAPALI: HIZA 3+ ise surekli, 1-2 ise yavas yanip soner, 0 ise soner | KURULU: 3 hizli cakma + ara | ALARM: hizli yanip soner
 //
 // ESP-NOW mesajlari (kanal 1, imzali):
 //   STATUS (panel->kumanda): a = koruma (0/1), b = bit0 isin var, bit1 alarm, bit2-4 HIZA (0-5), id = alarm no
@@ -380,7 +382,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 11;
+const int FW_VER = 12;
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -784,7 +786,11 @@ void handleKumanda() {
 void handleLed() {
   if (otaActive) { digitalWrite(LED_PIN, (millis() % 100) < 50 ? HIGH : LOW); return; }
   if (alarmActive) digitalWrite(LED_PIN, (millis() % 200) < 100 ? HIGH : LOW);
-  else if (armed) digitalWrite(LED_PIN, HIGH);
+  else if (armed) {
+    // Polis lambasi ritmi: 3 x (0,1 sn yanik + 0,1 sn sonuk) + 0,5 sn ara = 1,1 sn tur
+    unsigned long t = millis() % 1100;
+    digitalWrite(LED_PIN, (t < 600 && (t % 200) < 100) ? HIGH : LOW);
+  }
   else if (hiza >= 3) digitalWrite(LED_PIN, HIGH);
   else if (hiza >= 1) digitalWrite(LED_PIN, (millis() % 1000) < 500 ? HIGH : LOW);
   else digitalWrite(LED_PIN, LOW);
