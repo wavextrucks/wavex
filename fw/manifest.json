@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 42,
+  "ver": 43,
   "file": "fw/kumandac6.bin",
-  "note": "Sarj sonu duzeltmesi: pil gercekten dolunca \"USB'YI CIKAR\"; Gecmis'te tarih bosluklu"
+  "note": "Telefondan guncelleme yine saglam (v39'daki telsiz kapatma kaldirildi)"
  }
 }
