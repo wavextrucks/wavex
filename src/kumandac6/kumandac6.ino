@@ -1,4 +1,14 @@
-// GUNCELLEME NOTU: Telefondan guncelleme yine saglam (v39'daki telsiz kapatma kaldirildi)
+// GUNCELLEME NOTU: Okunan uyari bir daha calmaz, uyari en fazla 2 kez; sarjda yuzde %89'u gecmez
+// WAVEX Kumanda C6 v44 = v43 +
+//   1) UYARI TEKRARI SINIRI (8 Aralik: panel kapatildi, "PANEL KAPANDI" okundu, bilgi bipi 30 sn'de bir calmaya devam etti):
+//      Okundu denen (ya da susturulan) uyari bir daha bip CALMAZ. Okunmazsa risk durumuna gore en fazla:
+//      - koruma acikken panel kapandi / menzil disi: 2 kez (ilk uyari + 1 dk sonra 1 tekrar)
+//      - pil %5 alti (BITIYOR): 2 kez (ilk + 2 dk sonra 1 tekrar)
+//      - pil %10 alti: 1 kez
+//      Baglanti geri gelirse sayac sifirlanir. ISIN KESILDI alarmi degismedi: susturulana kadar calar.
+//   2) SARJDA YUZDE: sarj akimi olculemedigi icin yuzde sarjda en fazla %89'a kadar tahmin edilir; "USB'YI CIKAR"
+//      uyarisinda %90'a oturur (8 Aralik: sarjda %97-99 gorundu, cikarinca gercek %89'du).
+// (v43 notu:) Telefondan guncelleme yine saglam (v39'daki telsiz kapatma kaldirildi)
 // WAVEX Kumanda C6 v43 = v42 + v39'da eklenen "guncellemede Wi-Fi/ESP-NOW telsizini tamamen kapat" (esp_wifi_stop)
 //   C6'da Bluetooth'u da bozuyordu: v39'dan sonra guncellemeler %2-20'de "zaman asimi" ile kesildi, hiz cok dustu
 //   (v38'de telsiz acikken guncelleme ilk denemede bitiyordu). Artik telsiz acik kalir; guncelleme sirasinda yalniz
@@ -380,7 +390,8 @@ const unsigned long BOOT_IGNORE_MS = 3000;
 const unsigned long ACK_WAIT_MS = 700;
 const int MAX_TRIES = 3;
 const unsigned long LINK_LOST_MS = 15000;   // 5 Ara: 5 sn kisa kesintide yanlis sabotaj alarmi caldi
-const unsigned long LINK_WARN_REPEAT_MS = 30000;
+const unsigned long LINK_WARN_REPEAT_MS = 60000;   // v44: okunmamissa 1 dk sonra tek tekrar
+const int LINK_WARN_MAX = 2;                       // v44: koruma acikken en fazla 2 uyari
 const unsigned long ALARM_BEEP_MS = 1500;
 const unsigned long SPLASH_MS = 2000;
 const unsigned long MSG_SHOW_MS = 3000;
@@ -461,6 +472,7 @@ volatile uint16_t ackId = 0;
 // ---- Durum ----
 bool linkOk = false, everLinked = false;
 unsigned long lastRx = 0, lastLinkWarn = 0, lastBlink = 0;
+int linkWarnN = 0;         // v44: bu kopmada verilen uyari sayisi
 bool blinkState = false;
 bool panelArmed = false, panelBeamOk = false;
 int lastRssi = 0, panelHiza = 0;
@@ -496,6 +508,7 @@ float kbatMa = 0, kbatMaAvg = 0;
 bool kbatCharging = false, kbatFull = false;
 int chgRaw = -1, chgCount = 0, chgState = 0;   // 0 pilde, 1 sarjda, 2 doldu
 unsigned long lastKbatRead = 0, lastKbatWarn = 0, lastKbatLog = 0;
+int kbatWarnN = 0;         // v44: bu pil seviyesinde verilen uyari sayisi
 unsigned long lastPanelUpd = 0;    // panelden son "guncelleniyor" bilgisi
 
 // Ekran
@@ -657,6 +670,11 @@ int firstUnread() {   // en yeni okunmamis
   return -1;
 }
 
+bool hasUnreadType(uint8_t type) {   // v44: bu turden okunmamis olay var mi
+  for (int i = 0; i < evCount; i++) if (evs[i].type == type && evs[i].unread) return true;
+  return false;
+}
+
 void markRead(uint8_t type) {   // bu turdeki en yeni okunmamis olayi okundu say
   for (int i = 0; i < evCount; i++) if (evs[i].type == type && evs[i].unread) { evs[i].unread = false; evDirty = true; evDirtyAt = millis(); return; }
 }
@@ -811,6 +829,7 @@ void handleRadio() {
       linkOk = true;
       everLinked = true;
       lostKind = 0;
+      linkWarnN = 0;
       Serial.printf("Panel baglandi (sinyal %d dBm)\n", rssi);
       wake();
     }
@@ -1038,6 +1057,7 @@ void handleLink() {
   if (linkOk && millis() - lastRx > LINK_LOST_MS) {
     linkOk = false;
     lastLinkWarn = millis();
+    linkWarnN = 1;
     lostKind = quiet ? 3 : ((rssiAvg > STRONG_RSSI) ? 1 : 2);
     Serial.printf("Panel ile baglanti YOK: %s (son ort. sinyal %d dBm)\n",
                   lostKind == 3 ? "GUNCELLEME (sessiz)" : lostKind == 1 ? "PANEL KAPANDI" : "MENZIL DISI", (int)rssiAvg);
@@ -1058,15 +1078,20 @@ void handleLink() {
     // guncelleme suresi doldu, panel hala yok: artik normal uyari
     lostKind = 1;
     lastLinkWarn = millis();
+    linkWarnN = 1;
     Serial.println("Guncellemeden sonra panel donmedi");
     addEvent(EV_UPD_FAIL, true);
     if (bzLeft <= 0) buzStart(3, 300, 200);
     wake();
   }
-  if (!linkOk && everLinked && panelArmed && !alarming && !quiet && millis() - lastLinkWarn >= LINK_WARN_REPEAT_MS) {
+  // v44: tekrar yalniz uyari hala OKUNMAMISSA ve en fazla LINK_WARN_MAX kez
+  uint8_t lostEv = (lostKind == 1) ? EV_PANEL_OFF : EV_RANGE;
+  if (!linkOk && everLinked && panelArmed && !alarming && !quiet && linkWarnN < LINK_WARN_MAX &&
+      hasUnreadType(lostEv) && millis() - lastLinkWarn >= LINK_WARN_REPEAT_MS) {
     lastLinkWarn = millis();
+    linkWarnN++;
     Serial.println("Panel ile baglanti hala YOK");
-    addEvent(lostKind == 1 ? EV_PANEL_OFF : EV_RANGE, true);
+    addEvent(lostEv, true);
     if (bzLeft <= 0) buzStart(3, 300, 200);
     wake();
   }
@@ -1267,7 +1292,10 @@ void handleOwnBattery() {
   } else if (kbatFull) {
     socPct = 100;
   } else if (kbatCharging) {
-    if (!chgStop) socPct += (CHG_MA - kbatMa) * dt / 3600.0f / CAP_MAH * 100.0f;   // uyari calarken %90'da sabit
+    if (!chgStop) {
+      socPct += (CHG_MA - kbatMa) * dt / 3600.0f / CAP_MAH * 100.0f;
+      if (socPct > 89) socPct = 89;   // v44: sarj akimi olculemiyor; %90 yalniz "USB'YI CIKAR" ile
+    }
     if (socPct > 99) socPct = 99;
   } else {
     socPct -= kbatMa * dt / 3600.0f / CAP_MAH * 100.0f;
@@ -1304,9 +1332,14 @@ void handleOwnBattery() {
 
   bool changed = (newState != kbatState);
   kbatState = newState;
+  if (changed) kbatWarnN = 0;
   unsigned long rep = (kbatState == 2) ? KBAT_CRIT_REPEAT_MS : KBAT_WARN_REPEAT_MS;
-  if (kbatState > 0 && !otaActive && (changed || now - lastKbatWarn >= rep)) {
+  int kbatMax = (kbatState == 2) ? 2 : 1;                       // v44: %5 alti 2 kez, %10 alti 1 kez
+  uint8_t kbatEv = (kbatState == 1) ? EV_BAT_LOW : EV_BAT_CRIT;
+  bool kbatRepeat = !changed && kbatWarnN < kbatMax && hasUnreadType(kbatEv) && now - lastKbatWarn >= rep;
+  if (kbatState > 0 && !otaActive && (changed || kbatRepeat)) {
     lastKbatWarn = now;
+    kbatWarnN++;
     if (bzLeft <= 0 && !alarming) buzStart(4, 120, 120);   // 4 kisa bip
     showMsg("KUMANDA PILI", kbatState == 1 ? "%10 ALTINDA" : "BITIYOR");
     addEvent(kbatState == 1 ? EV_BAT_LOW : EV_BAT_CRIT, true);
@@ -1451,7 +1484,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 43;
+const int FW_VER = 44;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
