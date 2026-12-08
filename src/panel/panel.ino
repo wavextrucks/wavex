@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Kumanda baglantisi uzun menzil (LR) moduna gecti
+// GUNCELLEME NOTU: Guncellemeden sonra saat kaybolmaz
+// WAVEX Panel v15 = v14 + telefondan guncellemeyle yeniden baslarken saat kaydedilir, acilista kaldigi yerden devam
+//   eder (eskiden telefon yeniden baglanana kadar saat yoktu, kumanda da saat alamiyordu).
+// (v14 notu:) Kumanda baglantisi uzun menzil (LR) moduna gecti
 // WAVEX Panel v14 = v13 + ESP-NOW uzun menzil (LR, 250 kbps): kumanda ile daha uzak mesafede baglanti.
 //   Kumandalar da LR'ye gecmeli (Kumanda C6 v40, eski kumanda v33); once kumandalar guncellenir, sonra panel.
 // (v13 notu:) Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir
@@ -389,7 +392,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 14;
+const int FW_VER = 15;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -585,6 +588,7 @@ void handleOta() {
     if (otaWritten == otaSize && Update.end(true)) {
       Serial.println("Guncelleme tamam, yeniden basliyor");
       otaNotify("DONE");
+      if (timeOk) { prefs.putULong("ep", (uint32_t)time(nullptr)); prefs.putInt("tz", tzMin); }   // v15: saat korunur
       delay(800);
       ESP.restart();
     } else {
@@ -909,6 +913,17 @@ void setup() {
   Serial.printf("ESP-NOW yayin gucu: %.1f dBm\n", txGuc / 4.0);
   addEvent(E_BOOT);
   prefs.begin("wavex", false);
+  {   // v15: guncellemeyle yeniden baslandiysa saat kaldigi yerden devam eder
+    uint32_t ep = prefs.getULong("ep", 0);
+    prefs.putULong("ep", 0);
+    tzMin = prefs.getInt("tz", 180);
+    if (esp_reset_reason() == ESP_RST_SW && ep > 1700000000UL) {
+      struct timeval tv = {(time_t)(ep + 3), 0};
+      settimeofday(&tv, nullptr);
+      timeOk = true;
+      lastTimeSend = 0;
+    }
+  }
   alarmId = prefs.getUShort("alarmId", 0);
   plate = prefs.getString("plate", "");
   if (chPl) chPl->setValue((uint8_t *)plate.c_str(), plate.length());
