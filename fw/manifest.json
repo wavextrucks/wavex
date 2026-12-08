@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 12,
+  "ver": 13,
   "file": "fw/panel.bin",
-  "note": "Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)"
+  "note": "Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir"
  },
  "kumanda": {
   "ver": 32,
@@ -10,8 +10,8 @@
   "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 37,
+  "ver": 38,
   "file": "fw/kumandac6.bin",
-  "note": "Gecmis'te guncellemeden sonra da \"kac dk once\" yazar (ONC yerine)"
+  "note": "Gecmis'te gercek saat ve tarih (saat telefondan/panelden alinir)"
  }
 }
