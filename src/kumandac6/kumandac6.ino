@@ -1,4 +1,12 @@
-// GUNCELLEME NOTU: Panel baglantisi uzun menzil (LR) moduna gecti
+// GUNCELLEME NOTU: Sarja takinca telefondaki gibi: bip + 5 sn sarj ekrani; ana ekranda simsek
+// WAVEX Kumanda C6 v41 = v40 +
+//   1) SARJ ANINDA ALGILANIR: fis takilinca pil gerilimi birden 25 mV+ sicrar; kumanda 1-2 sn'de anlar (eskiden 3,43 V
+//      beklenirdi). Fis cekilince gerilim duser, sarj biter. Acilista 3,43 V ustu yine "sarjda" sayilir.
+//   2) TAKINCA: 1 kisa bip, ekran uyanir, 5 sn buyuk sarj ekrani (dolan pil simgesi + simsek + yuzde). Halka surekli yanar.
+//      Ana ekranda pil yuzdesinin yaninda simsek. CIKARINCA: 1 kisa bip.
+//   3) Yanlis "PIL BITIYOR" duzeltmesi: dusuk gerilim (2,95 V alti) ancak 30 sn surerse yuzde %3'e cekilir;
+//      telefondan guncelleme sirasinda pil uyarisi verilmez (guncellemedeki anlik gerilim dususu uyari sayilmaz).
+// (v40 notu:) Panel baglantisi uzun menzil (LR) moduna gecti
 // WAVEX Kumanda C6 v40 = v39 + ESP-NOW uzun menzil (LR, 250 kbps): panelle daha uzak mesafede baglanti.
 //   Panel v14 ile calisir. Guncelleme sirasi: once kumanda, sonra panel.
 // (v39 notu:) Guncelleme sirasinda panel trafigi durur: panel kapatmadan guncellenir
@@ -1124,11 +1132,53 @@ const unsigned long KCHG_BEEP_MS = 10000;
 bool chgStop = false;               // "USB'YI CIKAR" uyarisi suruyor
 int chgHiCount = 0, chgDropCount = 0, chgPeakMv = 0;
 unsigned long lastChgBeep = 0;
+// v41: fis takma/cekme gerilim sicramasindan anlasilir
+const int KCHG_JUMP_MV = 25;        // takinca gerilim bu kadar birden yukselir, cekince duser
+float vBase = 0;                    // sarj yokken yavas ortalama (~10 sn)
+float vChgAvg = 0;                  // sarjdayken yavas ortalama
+int plugCount = 0, unplugCount = 0;
+bool chgFirstRead = true;
+unsigned long chgScreenUntil = 0;   // takinca 5 sn sarj ekrani
+int emptyCount = 0;                 // 2,95 V alti ust uste okuma (0,5 sn'de bir)
 
 void updateChargeByVoltage(unsigned long now) {
   bool usbDirect = kbatMv >= KUSB_DIRECT_MV;
   kbatFull = false;
-  kbatCharging = !usbDirect && kbatMv >= KCHG_ON_MV;
+  if (usbDirect) {
+    kbatCharging = false;
+    plugCount = unplugCount = 0;
+  } else if (chgFirstRead) {
+    kbatCharging = kbatMv >= KCHG_ON_MV;      // acilista: 3,43 V ustu = sarjda acildi
+    vBase = vChgAvg = kbatMv;
+  } else if (!kbatCharging) {
+    if (kbatMv - vBase >= KCHG_JUMP_MV) plugCount++;
+    else plugCount = 0;
+    if (plugCount >= 2 && !otaActive) {       // fis takildi
+      kbatCharging = true;
+      plugCount = 0;
+      vChgAvg = kbatMv;
+      chgScreenUntil = millis() + 5000;
+      buzStart(1, 90, 0);
+      wake();
+      Serial.printf("SARJ: fis takildi (%d mV, taban %.0f)\n", kbatMv, vBase);
+    } else if (plugCount == 0) {
+      vBase = vBase * 0.95f + kbatMv * 0.05f;
+    }
+  } else if (!chgStop) {
+    if (vChgAvg - kbatMv >= KCHG_JUMP_MV) unplugCount++;
+    else unplugCount = 0;
+    if (unplugCount >= 2 && !otaActive) {     // fis cekildi
+      kbatCharging = false;
+      unplugCount = 0;
+      vBase = kbatMv;
+      chgScreenUntil = 0;
+      buzStart(1, 90, 0);
+      Serial.printf("SARJ: fis cekildi (%d mV)\n", kbatMv);
+    } else if (unplugCount == 0) {
+      vChgAvg = vChgAvg * 0.9f + kbatMv * 0.1f;
+    }
+  }
+  chgFirstRead = false;
   if (!chgStop) {
     if (!usbDirect && kbatMv >= KCHG_STOP_MV) chgHiCount++;
     else chgHiCount = 0;
@@ -1150,6 +1200,9 @@ void updateChargeByVoltage(unsigned long now) {
     if (chgDropCount >= 3) {
       chgStop = false;
       chgHiCount = 0;
+      kbatCharging = false;
+      vBase = kbatMv;
+      unplugCount = plugCount = 0;
       Serial.printf("SARJ: USB cikarildi (%d mV)\n", kbatMv);
       showMsg("USB", "CIKARILDI");
       buzStart(1, 120, 0);
@@ -1201,7 +1254,10 @@ void handleOwnBattery() {
   } else {
     socPct -= kbatMa * dt / 3600.0f / CAP_MAH * 100.0f;
   }
-  if (!kbatCharging && !kbatFull && kbatMv > 1000 && kbatMv < KBAT_EMPTY_MV && socPct > 3) socPct = 3;
+  // v41: dusuk gerilim ancak 30 sn surerse (guncellemedeki anlik dusus sayilmaz)
+  if (!kbatCharging && !kbatFull && !otaActive && kbatMv > 1000 && kbatMv < KBAT_EMPTY_MV) emptyCount++;
+  else emptyCount = 0;
+  if (emptyCount >= 60 && socPct > 3) socPct = 3;
   if (socPct < 0) socPct = 0;
   if (socPct > 100) socPct = 100;
   kbatShown = (int)(socPct + 0.5f);
@@ -1231,7 +1287,7 @@ void handleOwnBattery() {
   bool changed = (newState != kbatState);
   kbatState = newState;
   unsigned long rep = (kbatState == 2) ? KBAT_CRIT_REPEAT_MS : KBAT_WARN_REPEAT_MS;
-  if (kbatState > 0 && (changed || now - lastKbatWarn >= rep)) {
+  if (kbatState > 0 && !otaActive && (changed || now - lastKbatWarn >= rep)) {
     lastKbatWarn = now;
     if (bzLeft <= 0 && !alarming) buzStart(4, 120, 120);   // 4 kisa bip
     showMsg("KUMANDA PILI", kbatState == 1 ? "%10 ALTINDA" : "BITIYOR");
@@ -1377,7 +1433,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 40;
+const int FW_VER = 41;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1656,6 +1712,42 @@ void centerText(const char* s, int y, int size) {
   oled.print(s);
 }
 
+// v41: kucuk simsek (6x8), ust satirda sarj isareti
+void drawBoltSmall(int x, int y) {
+  oled.drawLine(x + 4, y, x + 1, y + 4, SSD1306_WHITE);
+  oled.drawLine(x + 1, y + 4, x + 4, y + 4, SSD1306_WHITE);
+  oled.drawLine(x + 4, y + 4, x + 1, y + 8, SSD1306_WHITE);
+  oled.drawPixel(x + 5, y, SSD1306_WHITE);
+}
+
+// v41: fis takilinca 5 sn sarj ekrani (telefondaki gibi): dolan pil + simsek + yuzde
+void drawChargeScreen() {
+  int p = batPercent();
+  if (p < 0) p = 0;
+  // pil govdesi
+  oled.drawRoundRect(34, 4, 56, 28, 3, SSD1306_WHITE);
+  oled.drawRoundRect(35, 5, 54, 26, 2, SSD1306_WHITE);
+  oled.fillRect(90, 12, 4, 12, SSD1306_WHITE);
+  // dolum: mevcut seviyeden doluya kadar yavasca dolup basa doner
+  const int IW = 48;                                   // ic genislik
+  int lvl = IW * p / 100;
+  int step = (millis() / 300) % 6;                     // 6 adim, ~1,8 sn'de bir tur
+  int w = lvl + (IW - lvl) * step / 5;
+  if (w > 0) oled.fillRect(38, 8, w, 20, SSD1306_WHITE);
+  // simsek: siyah dolgu + beyaz kenar (dolu ve bos kisimda gorunur)
+  oled.fillTriangle(66, 6, 55, 19, 63, 19, SSD1306_BLACK);
+  oled.fillTriangle(61, 17, 70, 17, 57, 30, SSD1306_BLACK);
+  oled.drawLine(66, 6, 55, 19, SSD1306_WHITE);
+  oled.drawLine(55, 19, 61, 19, SSD1306_WHITE);
+  oled.drawLine(61, 17, 70, 17, SSD1306_WHITE);
+  oled.drawLine(70, 17, 57, 30, SSD1306_WHITE);
+  oled.drawLine(66, 6, 63, 17, SSD1306_WHITE);
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%%%d", p);
+  centerText(buf, 36, 2);
+  centerText("Sarj oluyor", 56, 1);
+}
+
 void drawStatus() {
   char buf[24];
   oled.setTextSize(1);
@@ -1665,11 +1757,13 @@ void drawStatus() {
   oled.print(buf);
   int p = batPercent();
   if (kbatFull) snprintf(buf, sizeof(buf), "DOLU %%100");
-  else if (kbatCharging) snprintf(buf, sizeof(buf), "SARJ %%%d", p < 0 ? 0 : p);
+  else if (kbatCharging) snprintf(buf, sizeof(buf), "%%%d", p < 0 ? 0 : p);
   else if (p >= 0) snprintf(buf, sizeof(buf), "PIL %%%d", p);
   else snprintf(buf, sizeof(buf), "PIL --");
-  oled.setCursor(128 - strlen(buf) * 6, 0);
+  int bx = 128 - strlen(buf) * 6;
+  oled.setCursor(bx, 0);
   oled.print(buf);
+  if (kbatCharging && !kbatFull) drawBoltSmall(bx - 8, 0);   // v41: sarjda simsek
   oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
   if (panelArmed) {
@@ -1964,6 +2058,11 @@ void handleDisplay() {
     setDim(false);
     standby = false;
     drawChargeStop();
+  } else if (millis() < chgScreenUntil) {   // v41: fis takilinca 5 sn
+    setDim(false);
+    standby = false;
+    lastActivity = millis();
+    drawChargeScreen();
   } else if (millis() < msgUntil) {
     setDim(false);
     drawMessage();
