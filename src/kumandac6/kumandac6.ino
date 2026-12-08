@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Ayarlar ve Gecmis ekranlari yenilendi: 4 ferah satir, sagda kaydirma cubugu
+// GUNCELLEME NOTU: Yeni Ayarlar/Gecmis ekranlari; pil yuzdesi ilk tam sarjda (USB'YI CIKAR aninda) %90'a oturur
+// WAVEX Kumanda C6 v36 = v35 + pil yuzdesi kalibrasyonu: "USB'YI CIKAR" uyarisi (3,50 V) caldigi an yuzde kesin olarak
+//   %90 yapilir (eskiden yalniz %90'in altindaysa yukseltiliyordu; masa testinde USB 5 V'u "dolu" sanilip kalan yanlis
+//   %100 boylece duzelir). Sonrasinda harcanan akim sayilir (2x Power-Xtra IFR18650 2000 mAh, kullanilabilir 3800 mAh).
+// (v35 notu:) Ayarlar ve Gecmis ekranlari yenilendi: 4 ferah satir, sagda kaydirma cubugu
 // WAVEX Kumanda C6 v35 = v34 + Ayarlar ve Gecmis yeni gorunum: ustte baslik (sagda surum / olay sayisi), 4 satir
 //   12 piksel aralikla; Ayarlar'da ad solda, deger sagda, secili satir yuvarlak koseli ters renk; liste secime gore
 //   kayar. Gecmis'te uzun basis sonraki 4 olay (sonda basa doner). Ikisinde de sagda ince kaydirma cubugu.
@@ -1068,7 +1072,8 @@ void updateChargeByVoltage(unsigned long now) {
       chgPeakMv = kbatMv;
       chgDropCount = 0;
       lastChgBeep = 0;
-      if (socPct >= 0 && socPct < 90) socPct = 90;
+      socPct = 90;                  // v36: kesin kalibrasyon noktasi (yuksek ya da dusuk, hep 90)
+      savedPct = -100;              // hemen hafizaya yazilsin
       addEvent(EV_CHG_FULL, false);
       wake();
       Serial.printf("SARJ DOLDU: %d mV -> USB'yi cikar!\n", kbatMv);
@@ -1126,7 +1131,7 @@ void handleOwnBattery() {
   } else if (kbatFull) {
     socPct = 100;
   } else if (kbatCharging) {
-    socPct += (CHG_MA - kbatMa) * dt / 3600.0f / CAP_MAH * 100.0f;
+    if (!chgStop) socPct += (CHG_MA - kbatMa) * dt / 3600.0f / CAP_MAH * 100.0f;   // uyari calarken %90'da sabit
     if (socPct > 99) socPct = 99;
   } else {
     socPct -= kbatMa * dt / 3600.0f / CAP_MAH * 100.0f;
@@ -1250,7 +1255,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 35;
+const int FW_VER = 36;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
