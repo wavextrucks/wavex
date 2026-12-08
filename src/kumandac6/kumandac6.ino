@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Guncelleme sirasinda panel trafigi durur: panel kapatmadan guncellenir
+// GUNCELLEME NOTU: Panel baglantisi uzun menzil (LR) moduna gecti
+// WAVEX Kumanda C6 v40 = v39 + ESP-NOW uzun menzil (LR, 250 kbps): panelle daha uzak mesafede baglanti.
+//   Panel v14 ile calisir. Guncelleme sirasi: once kumanda, sonra panel.
+// (v39 notu:) Guncelleme sirasinda panel trafigi durur: panel kapatmadan guncellenir
 // WAVEX Kumanda C6 v39 = v38 + telefondan guncelleme baslayinca kumandanin panel telsizi (Wi-Fi / ESP-NOW) tamamen
 //   durdurulur, radyo yalniz Bluetooth'a kalir; ekran saniyede bir cizilir. Guncelleme yarida kalirsa telsiz kendiliginden
 //   geri acilir (20 sn bip/uyari yok). Boylece panel acikken de guncelleme kesilmez; paneli kapatmaya gerek yok.
@@ -1374,7 +1377,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 39;
+const int FW_VER = 40;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1464,6 +1467,28 @@ void setupOtaService(BLEServer *srv) {
 bool radioPaused = false;
 unsigned long radioResumedAt = 0;
 
+// ---- ESP-NOW uzun menzil (LR) modu (v40) ----
+// Espressif'in uzun menzil modu: mesajlar 250 kbps ile, daha saglam gonderilir (menzil artar).
+// Alici hem LR hem normal mesaji alir (11b/g/n + LR), gonderim LR ile.
+#include "esp_idf_version.h"
+void radioLongRange() {
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+}
+
+void peerLongRange() {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
+  esp_now_rate_config_t rc = {};
+  rc.phymode = WIFI_PHY_MODE_LR;
+  rc.rate = WIFI_PHY_RATE_LORA_250K;
+  rc.ersu = false;
+  rc.dcm = false;
+  esp_err_t e = esp_now_set_peer_rate_config(BCAST, &rc);
+#else
+  esp_err_t e = esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_LORA_250K);
+#endif
+  Serial.printf("ESP-NOW uzun menzil (LR 250 kbps): %s\n", e == ESP_OK ? "acik" : "HATA");
+}
+
 bool espNowStart() {
   if (esp_now_init() != ESP_OK) return false;
   esp_now_peer_info_t peer = {};
@@ -1472,6 +1497,7 @@ bool espNowStart() {
   peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   esp_now_add_peer(&peer);
+  peerLongRange();
   esp_now_register_recv_cb(onRecv);
   return true;
 }
@@ -1487,6 +1513,7 @@ void radioPause() {
 void radioResume() {
   if (!radioPaused) return;
   esp_wifi_start();
+  radioLongRange();
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
   espNowStart();
   radioPaused = false;
@@ -2022,6 +2049,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
+  radioLongRange();
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (!espNowStart()) {
     Serial.println("HATA: ESP-NOW baslatilamadi");
