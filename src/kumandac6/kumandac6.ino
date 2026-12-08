@@ -1,4 +1,11 @@
-// GUNCELLEME NOTU: Guc butonu halka isigi; sarj dolunca "USB'YI CIKAR" uyarisi; baglanti yokken de sayfalar acilir
+// GUNCELLEME NOTU: Halka daha parlak, korumada 5 sn'de 2 parlama; Gecmis'te uzun basisla asagi; Ayarlar'da anten secimi
+// WAVEX Kumanda C6 v34 = v33 +
+//   1) Halka isigi: sonuk seviye arttirildi (30 -> 80). Koruma acikken 5 sn'de bir 2 kez parlar (eskiden 1).
+//      Panel baglantisi yokken 5 sn'de bir 3 kez parlar (koruma ile karismasin diye).
+//   2) GECMIS sayfasinda uzun basis bir sonraki 4 olayi gosterir; sonda basa doner. Altta "1-4/9" yazar.
+//   3) Ayarlar > "Anten: HARICI / KART": sinyal karsilastirmasi icin U.FL harici anten ya da kart ustu seramik anten.
+//      Secim hafizada kalir. Varsayilan HARICI.
+// (v33 notu:) Guc butonu halka isigi; sarj dolunca "USB'YI CIKAR" uyarisi; baglanti yokken de sayfalar acilir
 // WAVEX Kumanda C6 v33 = v32 +
 //   1) GUC BUTONU HALKA ISIGI (D8 / GPIO19, PWM): acik = sonuk yanar; koruma acik = 5 sn'de bir kisa parlar;
 //      panel baglantisi yok = 5 sn'de bir cift kisa parlar; pil %10 alti = yavas yanip soner; sarjda = surekli yanar;
@@ -458,7 +465,9 @@ int page = 0;
 unsigned long pageAt = 0;
 int sigMin = 0, sigMax = -200;
 // Ayarlar (hafizada saklanir)
-int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 ses (sessiz mod), 4 halka isigi, 5 cikis
+int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 ses, 4 halka, 5 anten, 6 cikis
+bool setAntExt = true;          // true = U.FL harici anten, false = kart ustu seramik anten
+int histOff = 0;                // Gecmis sayfasinda ilk gosterilen olay
 uint8_t setBright = 0, setIdle = 0;
 bool setClick = true;
 bool setRing = true;            // guc butonu halka isigi durum gostersin mi (kapaliyken yalniz alarm)
@@ -477,6 +486,7 @@ void goPage(int p) {
   pageAt = millis();
   if (p == PG_SIG) { sigMin = 0; sigMax = -200; }
   if (p == PG_SET) setSel = 0;
+  if (p == PG_HIST) histOff = 0;
 }
 
 void wake() {
@@ -859,7 +869,7 @@ void handleButton() {
         msgUntil = 0;
         if (page == PG_SET) {
           setSel++;
-          if (setSel > 5) goPage(0);
+          if (setSel > 6) goPage(0);
         } else {
           goPage((page + 1) % PAGE_N);
         }
@@ -876,6 +886,10 @@ void handleButton() {
       startCmd(panelArmed ? 0 : 1);
     } else if (page == PG_SET) {
       changeSetting();
+    } else if (page == PG_HIST) {
+      histOff = (histOff + 4 < evCount) ? histOff + 4 : 0;   // sonraki 4 olay, sonda basa don
+      pageAt = millis();
+      click();
     } else {
       showMsg("KORUMA ICIN", "ANA EKRAN");
       goPage(0);
@@ -889,6 +903,7 @@ void saveSettings() {
   prefs.putBool("click", setClick);
   prefs.putBool("silent", setSilent);
   prefs.putBool("ring", setRing);
+  prefs.putBool("antext", setAntExt);
 }
 
 void changeSetting() {
@@ -898,6 +913,12 @@ void changeSetting() {
   else if (setSel == 2) setClick = !setClick;
   else if (setSel == 3) setSilent = !setSilent;
   else if (setSel == 4) setRing = !setRing;
+  else if (setSel == 5) {
+    setAntExt = !setAntExt;
+    digitalWrite(ANT_SEL, setAntExt ? HIGH : LOW);
+    sigMin = 0; sigMax = -200;     // sinyal sayfasindaki en dusuk/en yuksek yeniden baslar
+    Serial.printf("Anten: %s\n", setAntExt ? "HARICI (U.FL)" : "KART USTU");
+  }
   else { goPage(0); return; }
   saveSettings();
   buzStart(1, 60, 0);
@@ -1195,10 +1216,10 @@ void handleLed() {
 }
 
 // ---- Guc butonu halka isigi (D8, PWM) ----
-// Acik: sonuk. Koruma acik: 5 sn'de bir kisa parlar. Baglanti yok: 5 sn'de bir cift kisa parlar.
+// Acik: sonuk. Koruma acik: 5 sn'de bir 2 kez parlar. Baglanti yok: 5 sn'de bir 3 kez parlar.
 // Pil %10 alti: yavas yanip soner. Sarjda: surekli yanar. ALARM / USB'YI CIKAR: hizli yanip soner.
 // Ayarlarda kapaliysa yalniz ALARM ve USB'YI CIKAR'da yanar.
-const int RING_DIM = 30;
+const int RING_DIM = 80;
 void ringOut(int lvl) {
   if (lvl < 0) lvl = 0;
   if (lvl > 255) lvl = 255;
@@ -1213,15 +1234,19 @@ void handleRing() {
   if (kbatState > 0) { ringOut((t % 2000) < 1000 ? 255 : 0); return; }
   if (!linkOk) {
     unsigned long p = t % 5000;
-    ringOut((p < 120 || (p >= 300 && p < 420)) ? 255 : RING_DIM);
+    ringOut((p < 100 || (p >= 250 && p < 350) || (p >= 500 && p < 600)) ? 255 : RING_DIM);   // 3 parlama
     return;
   }
-  if (panelArmed) { ringOut((t % 5000) < 150 ? 255 : RING_DIM); return; }
+  if (panelArmed) {
+    unsigned long p = t % 5000;
+    ringOut((p < 150 || (p >= 350 && p < 500)) ? 255 : RING_DIM);   // 2 parlama
+    return;
+  }
   ringOut(RING_DIM);
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 33;
+const int FW_VER = 34;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1540,18 +1565,19 @@ void drawSettings() {
   oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
   const char* bn[3] = {"YUKSEK", "ORTA", "DUSUK"};
   const char* in[3] = {"30 SN", "1 DK", "2 DK"};
-  char rows[6][24];
+  char rows[7][24];
   snprintf(rows[0], 24, "Parlaklik: %s", bn[setBright]);
   snprintf(rows[1], 24, "Ekran sure: %s", in[setIdle]);
   snprintf(rows[2], 24, "Tus sesi: %s", setClick ? "ACIK" : "KAPALI");
   snprintf(rows[3], 24, "Ses: %s", setSilent ? "SESSIZ" : "NORMAL");
   snprintf(rows[4], 24, "Halka: %s", setRing ? "ACIK" : "KAPALI");
-  snprintf(rows[5], 24, "Cikis");
+  snprintf(rows[5], 24, "Anten: %s", setAntExt ? "HARICI" : "KART");
+  snprintf(rows[6], 24, "Cikis");
   oled.setTextSize(1);
-  for (int i = 0; i < 6; i++) {
-    int y = 13 + i * 8;            // 6 satir: kisa bas = sec, uzun bas = degistir
+  for (int i = 0; i < 7; i++) {
+    int y = 12 + i * 7;            // 7 satir: kisa bas = sec, uzun bas = degistir
     if (i == setSel) {
-      oled.fillRect(0, y - 1, 128, 9, SSD1306_WHITE);
+      oled.fillRect(0, y - 1, 128, 8, SSD1306_WHITE);
       oled.setTextColor(SSD1306_BLACK);
     }
     oled.setCursor(3, y);
@@ -1655,7 +1681,8 @@ void drawHistory() {
   if (evCount == 0) {
     centerText("Olay yok", 28, 1);
   }
-  for (int i = 0; i < evCount && i < 4; i++) {
+  if (histOff >= evCount) histOff = 0;
+  for (int i = histOff; i < evCount && i < histOff + 4; i++) {
     const char *l1, *l2, *sh;
     evText(evs[i].type, l1, l2, sh);
     if (evs[i].prev) snprintf(ago, sizeof(ago), "ONC");
@@ -1663,12 +1690,14 @@ void drawHistory() {
     if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s%s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
     else snprintf(buf, sizeof(buf), "%c%-5s%s", evs[i].unread ? '*' : ' ', ago, sh);
     buf[21] = 0;
-    oled.setCursor(0, 13 + i * 10);
+    oled.setCursor(0, 13 + (i - histOff) * 10);
     oled.print(buf);
   }
   if (evCount > 4) {
+    int last = (histOff + 4 < evCount) ? histOff + 4 : evCount;
     oled.setCursor(0, 56);
-    snprintf(buf, sizeof(buf), "+%d eski", evCount - 4);
+    snprintf(buf, sizeof(buf), "%d-%d/%d UZUN:ALT", histOff + 1, last, evCount);
+    buf[15] = 0;
     oled.print(buf);
   }
   pageDots();
@@ -1771,6 +1800,8 @@ void setup() {
   setClick = prefs.getBool("click", true);
   setSilent = prefs.getBool("silent", false);
   setRing = prefs.getBool("ring", true);
+  setAntExt = prefs.getBool("antext", true);
+  digitalWrite(ANT_SEL, setAntExt ? HIGH : LOW);
   loadEvents();
   if (digitalRead(BTN_S) == LOW) {
     unsigned long t0 = millis();
