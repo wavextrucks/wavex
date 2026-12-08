@@ -10,8 +10,8 @@
   "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 35,
+  "ver": 36,
   "file": "fw/kumandac6.bin",
-  "note": "Ayarlar ve Gecmis ekranlari yenilendi: 4 ferah satir, sagda kaydirma cubugu"
+  "note": "Yeni Ayarlar/Gecmis ekranlari; pil yuzdesi ilk tam sarjda (USB'YI CIKAR aninda) %90'a oturur"
  }
 }
