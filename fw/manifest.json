@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 43,
+  "ver": 44,
   "file": "fw/kumandac6.bin",
-  "note": "Telefondan guncelleme yine saglam (v39'daki telsiz kapatma kaldirildi)"
+  "note": "Okunan uyari bir daha calmaz, uyari en fazla 2 kez; sarjda yuzde %89'u gecmez"
  }
 }
