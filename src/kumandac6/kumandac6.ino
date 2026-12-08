@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Yeni Ayarlar/Gecmis ekranlari; pil yuzdesi ilk tam sarjda (USB'YI CIKAR aninda) %90'a oturur
+// GUNCELLEME NOTU: Gecmis'te guncellemeden sonra da "kac dk once" yazar (ONC yerine)
+// WAVEX Kumanda C6 v37 = v36 + telefondan guncellemeyle yeniden baslarken gecen sure kaydedilir; acilista eski olaylarin
+//   zamani yeni saate kaydirilir, Gecmis'te "ONC" yerine "12dk", "2sa" yazar. Kumanda dugmeyle kapatilip acilirsa kapali
+//   kalinan sure bilinmedigi icin eski olaylar yine "ONC" yazar (gercek saat icin ileride telefondan saat alinacak).
+// (v36 notu:) Yeni Ayarlar/Gecmis ekranlari; pil yuzdesi ilk tam sarjda (USB'YI CIKAR aninda) %90'a oturur
 // WAVEX Kumanda C6 v36 = v35 + pil yuzdesi kalibrasyonu: "USB'YI CIKAR" uyarisi (3,50 V) caldigi an yuzde kesin olarak
 //   %90 yapilir (eskiden yalniz %90'in altindaysa yukseltiliyordu; masa testinde USB 5 V'u "dolu" sanilip kalan yanlis
 //   %100 boylece duzelir). Sonrasinda harcanan akim sayilir (2x Power-Xtra IFR18650 2000 mAh, kullanilabilir 3800 mAh).
@@ -538,12 +542,22 @@ void addEvent(uint8_t type, bool unread) {
 }
 
 // Gecmisi kalici hafizaya yaz (loop icinden, en fazla 2 sn gecikmeyle; flash yazimi radyo islerini bolmesin)
-void handleEvStore() {
-  if (!evDirty || millis() - evDirtyAt < 2000) return;
+void saveEvents() {
   evDirty = false;
   prefs.putUChar("evv", EV_STORE_VER);
   prefs.putUChar("evn", (uint8_t)evCount);
   if (evCount > 0) prefs.putBytes("evs", evs, sizeof(Ev) * evCount);
+}
+
+void handleEvStore() {
+  if (!evDirty || millis() - evDirtyAt < 2000) return;
+  saveEvents();
+}
+
+// v37: guncelleme ile yeniden baslarken gecen sure kaydedilir; acilista olaylarin "kac dk once" bilgisi korunur
+void saveUptimeForRestart() {
+  saveEvents();
+  prefs.putULong("upt", millis());
 }
 
 // Acilista: onceki gecmisi geri yukle, sonra yeniden baslama sebebini olay olarak ekle
@@ -553,9 +567,19 @@ void loadEvents() {
       prefs.getBytesLength("evs") == sizeof(Ev) * n) {
     prefs.getBytes("evs", evs, sizeof(Ev) * n);
     evCount = n;
-    for (int i = 0; i < evCount; i++) evs[i].prev = 1;
   }
   esp_reset_reason_t r = esp_reset_reason();
+  unsigned long upt = prefs.getULong("upt", 0);
+  prefs.putULong("upt", 0);
+  if (r == ESP_RST_SW && upt > 0) {
+    // Guncelleme sonrasi: kapanma birkac saniye surdu; olay zamanlari yeni saate kaydirilir, "ONC" yazmaz
+    for (int i = 0; i < evCount; i++) {
+      if (!evs[i].prev) { evs[i].at -= upt; evs[i].last -= upt; }
+    }
+  } else {
+    // Guc kapanip acildi: kapali kalinan sure bilinmez, eski olaylar "ONC" (onceki acilis)
+    for (int i = 0; i < evCount; i++) evs[i].prev = 1;
+  }
   uint8_t t; bool unread = true;
   switch (r) {
     case ESP_RST_POWERON:  t = EV_RST_POWER;    unread = false; break;   // dugmeyle acildi (normal)
@@ -1255,7 +1279,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 36;
+const int FW_VER = 37;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1412,6 +1436,7 @@ void handleOta() {
     if (otaWritten == otaSize && Update.end(true)) {
       Serial.println("Guncelleme tamam, yeniden basliyor");
       otaNotify("DONE");
+      saveUptimeForRestart();
       delay(800);
       ESP.restart();
     } else {
