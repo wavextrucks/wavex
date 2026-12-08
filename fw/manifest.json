@@ -5,13 +5,13 @@
   "note": "Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir"
  },
  "kumanda": {
-  "ver": 32,
+  "ver": 33,
   "file": "fw/kumanda.bin",
-  "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
+  "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 39,
+  "ver": 40,
   "file": "fw/kumandac6.bin",
-  "note": "Guncelleme sirasinda panel trafigi durur: panel kapatmadan guncellenir"
+  "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  }
 }
