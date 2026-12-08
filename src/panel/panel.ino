@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)
+// GUNCELLEME NOTU: Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir
+// WAVEX Panel v13 = v12 + GERCEK SAAT: telefon uygulamasi baglaninca saati (UTC) ve saat dilimini gonderir
+//   ("TIME <epoch> <dk>" OTA kontrol karakteristigine). Panel saati tutar ve dakikada bir ESP-NOW ile yayinlar
+//   (T_TIME: epoch a,b,id alanlarinda; T_TZ: saat dilimi). Kumanda C6 v38+ bu saatle Gecmis'e gercek saat yazar.
+// (v12 notu:) Koruma acikken mavi LED polis lambasi gibi cakar (3 hizli cakma + ara)
 // WAVEX Panel v12 = v11 + KURULU iken LED: 3 hizli cakma (0,1 sn) + 0,5 sn ara, surekli tekrar.
 //   (Karttaki kirmizi LED guc lambasidir, yazilimla kontrol edilemez; kirmizi+mavi duzen PCB'de.)
 // WAVEX Panel v11 = v10 + guncelleme surerken durum mesajinda 64 biti: kumanda (v27+) baglanti kopunca bip calmaz,
@@ -82,7 +86,7 @@ const uint8_t CHANNEL = 1;
 const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 const char* SECRET = "wavex-k1";
 
-enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5 };
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5, T_TIME = 6, T_TZ = 7 };
 
 struct __attribute__((packed)) Msg {
   uint32_t magic;
@@ -382,7 +386,40 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 12;
+const int FW_VER = 13;
+
+// ---- Gercek saat (v13) ----
+#include <sys/time.h>
+volatile bool timeReq = false;
+volatile uint32_t timeReqEpoch = 0;
+volatile int timeReqTz = 180;
+bool timeOk = false;
+int tzMin = 180;                    // Turkiye UTC+3
+unsigned long lastTimeSend = 0;
+const unsigned long TIME_SEND_MS = 60000;
+
+void sendTime() {
+  if (!timeOk) return;
+  uint32_t ep = (uint32_t)time(nullptr);
+  sendMsg(T_TIME, (ep >> 24) & 0xFF, (ep >> 16) & 0xFF, ep & 0xFFFF);
+  sendMsg(T_TZ, 0, 0, (uint16_t)(tzMin + 1000));
+  lastTimeSend = millis();
+}
+
+void handleTime() {
+  if (timeReq) {
+    timeReq = false;
+    if (timeReqEpoch > 1700000000UL) {
+      struct timeval tv = {(time_t)timeReqEpoch, 0};
+      settimeofday(&tv, nullptr);
+      timeOk = true;
+      if (timeReqTz >= -720 && timeReqTz <= 840) tzMin = timeReqTz;
+      Serial.printf("Saat telefondan alindi: %lu (dilim %+d dk)\n", (unsigned long)timeReqEpoch, tzMin);
+      sendTime();
+    }
+  }
+  if (timeOk && millis() - lastTimeSend >= TIME_SEND_MS) sendTime();
+}
 bool otaBlocked() { return armed; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -426,6 +463,12 @@ class OtaCtrlCb : public BLECharacteristicCallbacks {
     String s = String(v.c_str());
     s.trim();
     if (s == "INFO") otaReq = 4;
+    else if (s.startsWith("TIME ")) {          // "TIME <epoch UTC> <saat dilimi dk>"
+      int sp = s.indexOf(' ', 5);
+      timeReqEpoch = (uint32_t)strtoul(s.substring(5, sp > 0 ? sp : s.length()).c_str(), nullptr, 10);
+      timeReqTz = (sp > 0) ? s.substring(sp + 1).toInt() : 180;
+      timeReq = true;
+    }
     else if (s.startsWith("BEGIN ")) { otaReqSize = (uint32_t)s.substring(6).toInt(); otaReq = 1; }
     else if (s == "END") otaReq = 2;
     else if (s == "ABORT") otaReq = 3;
@@ -885,6 +928,7 @@ void loop() {
   handleKumanda();
   handleOta();
   handlePlate();
+  handleTime();
 
   unsigned long period = alarmActive ? STATUS_ALARM_MS : STATUS_MS;
   if (millis() - lastStatus >= period) sendStatus();
