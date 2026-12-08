@@ -10,8 +10,8 @@
   "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 34,
+  "ver": 35,
   "file": "fw/kumandac6.bin",
-  "note": "Halka daha parlak, korumada 5 sn'de 2 parlama; Gecmis'te uzun basisla asagi; Ayarlar'da anten secimi"
+  "note": "Ayarlar ve Gecmis ekranlari yenilendi: 4 ferah satir, sagda kaydirma cubugu"
  }
 }
