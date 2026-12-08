@@ -1,4 +1,14 @@
-// GUNCELLEME NOTU: Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez
+// GUNCELLEME NOTU: Guc butonu halka isigi; sarj dolunca "USB'YI CIKAR" uyarisi; baglanti yokken de sayfalar acilir
+// WAVEX Kumanda C6 v33 = v32 +
+//   1) GUC BUTONU HALKA ISIGI (D8 / GPIO19, PWM): acik = sonuk yanar; koruma acik = 5 sn'de bir kisa parlar;
+//      panel baglantisi yok = 5 sn'de bir cift kisa parlar; pil %10 alti = yavas yanip soner; sarjda = surekli yanar;
+//      ALARM ya da "USB'YI CIKAR" = hizli yanip soner. Ayarlar > "Halka: ACIK/KAPALI" (kapaliyken yalniz alarmda yanar).
+//   2) MANUEL SARJ TAKIBI: TP5000 4,2 V ayarinda kaldi (LiFePO4 icin fazla) ve CHRG/STDBY telleri yok. Sarj pil
+//      geriliminden (INA219) anlasilir: 3,43 V ustu = sarjda. 3,50 V'a ulasinca ekran "USB'YI CIKAR", buzzer 10 sn'de
+//      bir 3 uzun bip (SESSIZ modda da), halka hizli yanip soner. USB cikarilinca (gerilim 30 mV duser) uyari biter.
+//      Sarj yalniz kumanda ACIKKEN izlenir: kapaliyken sarj ETME.
+//   3) Panel baglantisi yokken de kisa basisla sayfalar (Gecmis, Sinyal, Pil, Ayarlar) acilir; ana sayfada uyari gorunur.
+// (v32 notu:) Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez
 // WAVEX Kumanda C6 v32 = v31 + kumanda her acilista neden yeniden basladigini Gecmis'e yazar (dugmeyle acildi /
 //   GUC DUSTU / YAZILIM HATASI / DONMA / GUNCELLEME). Beklenmedik yeniden baslama OKUNMAMIS olarak ekranda kalir.
 //   Gecmis (son 20 olay) kalici hafizada tutulur; kapanip acilinca silinmez, eski olaylar "ONC" (onceki acilis) yazar.
@@ -114,8 +124,9 @@
 #define LED_OFF HIGH
 #define BUZ 2          // D2
 #define BTN_S 21       // D3: koruma butonu, INPUT_PULLUP, basinca LOW (diger ucu GND)
-#define CHG_PIN 0      // D0: TP5000 CHRG, LOW = sarj oluyor
-#define FULL_PIN 1     // D1: TP5000 STDBY, LOW = doldu
+#define CHG_PIN 0      // D0: BOS (v33: TP5000 CHRG baglanmadi, sarj gerilimden anlasilir)
+#define FULL_PIN 1     // D1: BOS (v33: TP5000 STDBY baglanmadi)
+#define RING 19        // D8: guc butonu halka isigi (kirmizi, ~1 mA, dogrudan pin), PWM, HIGH = yanar
 #define ANT_RF_EN 3    // XIAO C6 anten anahtari beslemesi (LOW = acik)
 #define ANT_SEL 14     // LOW = kart ustu seramik anten, HIGH = U.FL harici anten
 #define OLED_SDA 22    // D4
@@ -359,8 +370,8 @@ int bzOnMs = 0, bzOffMs = 0;
 extern bool alarming;
 bool setSilent = false;
 
-void buzStart(int n, int onMs, int offMs) {
-  if (setSilent && !alarming) return;
+void buzStart(int n, int onMs, int offMs, bool force = false) {
+  if (setSilent && !alarming && !force) return;   // force: sarj uyarisi sessizde de calar
   bzLeft = n;
   bzOnMs = onMs;
   bzOffMs = offMs;
@@ -447,9 +458,10 @@ int page = 0;
 unsigned long pageAt = 0;
 int sigMin = 0, sigMax = -200;
 // Ayarlar (hafizada saklanir)
-int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 ses (sessiz mod), 4 cikis
+int setSel = 0;                 // 0 parlaklik, 1 ekran suresi, 2 tus sesi, 3 ses (sessiz mod), 4 halka isigi, 5 cikis
 uint8_t setBright = 0, setIdle = 0;
 bool setClick = true;
+bool setRing = true;            // guc butonu halka isigi durum gostersin mi (kapaliyken yalniz alarm)
 unsigned long idleMs() { return IDLE_OPTS[setIdle]; }
 unsigned long msgUntil = 0;
 
@@ -475,7 +487,7 @@ void wake() {
 // ---- Olay gecmisi (bipli her olay) ----
 enum { EV_ALARM = 1, EV_PANEL_OFF, EV_RANGE, EV_LINK_BACK, EV_BAT_LOW, EV_BAT_CRIT, EV_ARMED, EV_ARMED_WEAK,
        EV_DISARMED, EV_ARM_FAIL, EV_NO_REPLY, EV_UPD_FAIL, EV_REMOTE_ON, EV_REMOTE_OFF,
-       EV_RST_POWER, EV_RST_BROWNOUT, EV_RST_PANIC, EV_RST_WDT, EV_RST_SW, EV_RST_OTHER };
+       EV_RST_POWER, EV_RST_BROWNOUT, EV_RST_PANIC, EV_RST_WDT, EV_RST_SW, EV_RST_OTHER, EV_CHG_FULL };
 struct Ev { uint8_t type; uint8_t count; bool unread; uint8_t prev; unsigned long at, last; };   // prev=1: onceki acilistan
 const int EV_N = 20;
 const unsigned long EV_MERGE_MS = 1800000UL;   // ayni olay 30 dk icinde tekrarlarsa tek satir (x2, x3...)
@@ -577,6 +589,7 @@ void evText(uint8_t t, const char *&l1, const char *&l2, const char *&sh) {
     case EV_RST_PANIC:    l1 = "YENIDEN";  l2 = "BASLADI: YAZILIM HATA"; sh = "RST:YAZILIM"; break;
     case EV_RST_WDT:      l1 = "YENIDEN";  l2 = "BASLADI: DONMA";        sh = "RST:DONMA"; break;
     case EV_RST_OTHER:    l1 = "YENIDEN";  l2 = "BASLADI: SEBEP ?";      sh = "RST:DIGER"; break;
+    case EV_CHG_FULL:     l1 = "SARJ";     l2 = "DOLDU: USB CIKAR";      sh = "SARJ DOLDU"; break;
     default:            l1 = "OLAY";         l2 = "";                   sh = "OLAY"; break;
   }
 }
@@ -846,7 +859,7 @@ void handleButton() {
         msgUntil = 0;
         if (page == PG_SET) {
           setSel++;
-          if (setSel > 4) goPage(0);
+          if (setSel > 5) goPage(0);
         } else {
           goPage((page + 1) % PAGE_N);
         }
@@ -875,6 +888,7 @@ void saveSettings() {
   prefs.putUChar("idle", setIdle);
   prefs.putBool("click", setClick);
   prefs.putBool("silent", setSilent);
+  prefs.putBool("ring", setRing);
 }
 
 void changeSetting() {
@@ -883,6 +897,7 @@ void changeSetting() {
   else if (setSel == 1) setIdle = (setIdle + 1) % 3;
   else if (setSel == 2) setClick = !setClick;
   else if (setSel == 3) setSilent = !setSilent;
+  else if (setSel == 4) setRing = !setRing;
   else { goPage(0); return; }
   saveSettings();
   buzStart(1, 60, 0);
@@ -1004,15 +1019,59 @@ void readChargeState() {
   }
 }
 
+// ---- Sarj takibi gerilimle (v33) ----
+// TP5000'in CHRG/STDBY uclari bagli degil ve modul 4,2 V ayarinda (LiFePO4 icin 3,6 V olmaliydi), kendi durmaz.
+// Kumanda ACIKKEN pil gerilimi izlenir; dolunca kullanici USB'yi elle cikarir.
+const int KCHG_ON_MV = 3430;        // dinlenen LiFePO4 bunu gecmez: ustu = USB'den sarj oluyor
+const int KCHG_STOP_MV = 3500;      // bu gerilimde "USB'YI CIKAR" (~%85-90)
+const int KCHG_DROP_MV = 30;        // uyaridan sonra tepe gerilimden bu kadar dusus = USB cikarildi
+const int KUSB_DIRECT_MV = 4500;    // bunun ustu = XIAO dogrudan USB'den besleniyor (pil degil): uyari yok
+const unsigned long KCHG_BEEP_MS = 10000;
+bool chgStop = false;               // "USB'YI CIKAR" uyarisi suruyor
+int chgHiCount = 0, chgDropCount = 0, chgPeakMv = 0;
+unsigned long lastChgBeep = 0;
+
+void updateChargeByVoltage(unsigned long now) {
+  bool usbDirect = kbatMv >= KUSB_DIRECT_MV;
+  kbatFull = false;
+  kbatCharging = !usbDirect && kbatMv >= KCHG_ON_MV;
+  if (!chgStop) {
+    if (!usbDirect && kbatMv >= KCHG_STOP_MV) chgHiCount++;
+    else chgHiCount = 0;
+    if (chgHiCount >= 3) {          // ust uste 3 okuma (1,5 sn)
+      chgStop = true;
+      chgPeakMv = kbatMv;
+      chgDropCount = 0;
+      lastChgBeep = 0;
+      if (socPct >= 0 && socPct < 90) socPct = 90;
+      addEvent(EV_CHG_FULL, false);
+      wake();
+      Serial.printf("SARJ DOLDU: %d mV -> USB'yi cikar!\n", kbatMv);
+    }
+  } else {
+    if (kbatMv > chgPeakMv) chgPeakMv = kbatMv;
+    if (usbDirect || kbatMv <= chgPeakMv - KCHG_DROP_MV) chgDropCount++;
+    else chgDropCount = 0;
+    if (chgDropCount >= 3) {
+      chgStop = false;
+      chgHiCount = 0;
+      Serial.printf("SARJ: USB cikarildi (%d mV)\n", kbatMv);
+      showMsg("USB", "CIKARILDI");
+      buzStart(1, 120, 0);
+    } else if (lastChgBeep == 0 || now - lastChgBeep >= KCHG_BEEP_MS) {
+      lastChgBeep = now;
+      if (!alarming && bzLeft <= 0) buzStart(3, 400, 200, true);   // sessiz modda da calar
+      wake();
+    }
+  }
+}
+
 void handleOwnBattery() {
   if (millis() - lastKbatRead < INA_READ_MS) return;
   unsigned long now = millis();
   float dt = (lastKbatRead == 0) ? 0 : (now - lastKbatRead) / 1000.0f;
   lastKbatRead = now;
 
-  readChargeState();
-  kbatCharging = (chgState == 1);
-  kbatFull = (chgState == 2);
 
   if (!inaOk) {
     if (now - lastInaTry >= 10000) { lastInaTry = now; inaInit(); }
@@ -1027,6 +1086,7 @@ void handleOwnBattery() {
   kbatMa = fabsf((int16_t)sh * 0.01f / R_SHUNT);   // 10 uV/bit; yon onemsiz (kablo ters de olsa dogru)
   kbatMv = (bus >> 3) * 4;                         // 4 mV/bit
   kbatMaAvg = (kbatMaAvg <= 0) ? kbatMa : kbatMaAvg * 0.95f + kbatMa * 0.05f;
+  updateChargeByVoltage(now);
 
   if (socPct < 0) {
     // Acilis: hafizadaki yuzde, gerekirse gerilimle duzeltilir
@@ -1134,8 +1194,34 @@ void handleLed() {
   }
 }
 
+// ---- Guc butonu halka isigi (D8, PWM) ----
+// Acik: sonuk. Koruma acik: 5 sn'de bir kisa parlar. Baglanti yok: 5 sn'de bir cift kisa parlar.
+// Pil %10 alti: yavas yanip soner. Sarjda: surekli yanar. ALARM / USB'YI CIKAR: hizli yanip soner.
+// Ayarlarda kapaliysa yalniz ALARM ve USB'YI CIKAR'da yanar.
+const int RING_DIM = 30;
+void ringOut(int lvl) {
+  if (lvl < 0) lvl = 0;
+  if (lvl > 255) lvl = 255;
+  ledcWrite(RING, lvl);
+}
+
+void handleRing() {
+  unsigned long t = millis();
+  if (alarming || chgStop) { ringOut((t % 300) < 150 ? 255 : 0); return; }
+  if (!setRing) { ringOut(0); return; }
+  if (kbatCharging) { ringOut(255); return; }
+  if (kbatState > 0) { ringOut((t % 2000) < 1000 ? 255 : 0); return; }
+  if (!linkOk) {
+    unsigned long p = t % 5000;
+    ringOut((p < 120 || (p >= 300 && p < 420)) ? 255 : RING_DIM);
+    return;
+  }
+  if (panelArmed) { ringOut((t % 5000) < 150 ? 255 : RING_DIM); return; }
+  ringOut(RING_DIM);
+}
+
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 32;
+const int FW_VER = 33;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1454,15 +1540,16 @@ void drawSettings() {
   oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
   const char* bn[3] = {"YUKSEK", "ORTA", "DUSUK"};
   const char* in[3] = {"30 SN", "1 DK", "2 DK"};
-  char rows[5][24];
+  char rows[6][24];
   snprintf(rows[0], 24, "Parlaklik: %s", bn[setBright]);
   snprintf(rows[1], 24, "Ekran sure: %s", in[setIdle]);
   snprintf(rows[2], 24, "Tus sesi: %s", setClick ? "ACIK" : "KAPALI");
   snprintf(rows[3], 24, "Ses: %s", setSilent ? "SESSIZ" : "NORMAL");
-  snprintf(rows[4], 24, "Cikis");
+  snprintf(rows[4], 24, "Halka: %s", setRing ? "ACIK" : "KAPALI");
+  snprintf(rows[5], 24, "Cikis");
   oled.setTextSize(1);
-  for (int i = 0; i < 5; i++) {
-    int y = 12 + i * 9;
+  for (int i = 0; i < 6; i++) {
+    int y = 13 + i * 8;            // 6 satir: kisa bas = sec, uzun bas = degistir
     if (i == setSel) {
       oled.fillRect(0, y - 1, 128, 9, SSD1306_WHITE);
       oled.setTextColor(SSD1306_BLACK);
@@ -1471,8 +1558,18 @@ void drawSettings() {
     oled.print(rows[i]);
     oled.setTextColor(SSD1306_WHITE);
   }
-  oled.setCursor(0, 57);
-  oled.print("Kisa:sec Uzun:degis");
+}
+
+void drawChargeStop() {
+  char buf[24];
+  oled.fillRect(0, 0, 128, 64, SSD1306_WHITE);
+  oled.setTextColor(SSD1306_BLACK);
+  centerText("USB'YI", 2, 2);
+  centerText("CIKAR", 20, 2);
+  snprintf(buf, sizeof(buf), "Pil: %d.%02d V", kbatMv / 1000, (kbatMv % 1000) / 10);
+  centerText(buf, 42, 1);
+  centerText("Sarj elle durdurulur", 54, 1);
+  oled.setTextColor(SSD1306_WHITE);
 }
 
 void drawAlarm() {
@@ -1600,7 +1697,7 @@ void handleDisplay() {
   if (millis() - bootAt < SPLASH_MS) return;   // acilis logosu ekranda
 
   bool hasUnread = firstUnread() >= 0;
-  if (alarming || !linkOk || waitingCmd || millis() < msgUntil) lastActivity = millis();
+  if (alarming || chgStop || !linkOk || waitingCmd || millis() < msgUntil) lastActivity = millis();
   if (page != 0 && millis() - pageAt >= PAGE_BACK_MS && stable != HIGH) goPage(0);
   if (hasUnread) standby = false;   // okunmamis olay varken logo ekranina gecme (sure dolunca sadece kisilir)
   else if (!standby && millis() - lastActivity >= idleMs()) {
@@ -1618,6 +1715,10 @@ void handleDisplay() {
   } else if (alarming) {
     setDim(false);
     drawAlarm();
+  } else if (chgStop) {
+    setDim(false);
+    standby = false;
+    drawChargeStop();
   } else if (millis() < msgUntil) {
     setDim(false);
     drawMessage();
@@ -1627,7 +1728,7 @@ void handleDisplay() {
   } else if (standby) {
     setDim(true);
     drawStandby();
-  } else if (!linkOk) {
+  } else if (!linkOk && page == PG_MAIN) {   // v33: diger sayfalar baglanti yokken de acilir
     setDim(false);
     drawLinkLost();
   } else {
@@ -1653,6 +1754,9 @@ void setup() {
   pinMode(LED, OUTPUT);
   ledcAttach(LED, 5000, 8);   // LED PWM ile (koruma acikken yavas parlama)
   ledOut(0);
+  pinMode(RING, OUTPUT);
+  ledcAttach(RING, 5000, 8);  // guc butonu halka isigi PWM ile
+  ringOut(0);
   pinMode(BUZ, OUTPUT);
   digitalWrite(BUZ, LOW);
   pinMode(BTN_S, INPUT_PULLUP);
@@ -1666,6 +1770,7 @@ void setup() {
   setIdle = prefs.getUChar("idle", 0) % 3;
   setClick = prefs.getBool("click", true);
   setSilent = prefs.getBool("silent", false);
+  setRing = prefs.getBool("ring", true);
   loadEvents();
   if (digitalRead(BTN_S) == LOW) {
     unsigned long t0 = millis();
@@ -1734,6 +1839,7 @@ void loop() {
   buzUpdate();
   handleOwnBattery();
   handleLed();
+  handleRing();
   handleEvStore();
   handleDisplay();
 }
