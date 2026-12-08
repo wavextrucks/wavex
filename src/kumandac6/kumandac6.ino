@@ -1,4 +1,9 @@
-// GUNCELLEME NOTU: Sarj sonu duzeltmesi: pil gercekten dolunca "USB'YI CIKAR"; Gecmis'te tarih bosluklu
+// GUNCELLEME NOTU: Telefondan guncelleme yine saglam (v39'daki telsiz kapatma kaldirildi)
+// WAVEX Kumanda C6 v43 = v42 + v39'da eklenen "guncellemede Wi-Fi/ESP-NOW telsizini tamamen kapat" (esp_wifi_stop)
+//   C6'da Bluetooth'u da bozuyordu: v39'dan sonra guncellemeler %2-20'de "zaman asimi" ile kesildi, hiz cok dustu
+//   (v38'de telsiz acikken guncelleme ilk denemede bitiyordu). Artik telsiz acik kalir; guncelleme sirasinda yalniz
+//   kumandanin kendi nabiz mesajlari durur, ekran saniyede bir cizilir, baglanti uyarisi calmaz.
+// (v42 notu:) Sarj sonu duzeltmesi: pil gercekten dolunca "USB'YI CIKAR"; Gecmis'te tarih bosluklu
 // WAVEX Kumanda C6 v42 = v41 +
 //   1) SARJ SONU: sarj akimi yatak yaylari/klemensten gecerken olculen gerilimi 0,1-0,2 V yuksek gosteriyordu; 3,50 V'ta
 //      uyari erken caliyordu (8 Aralik: uyari 3,49 V, fis cekilince pil 3,22 V = yari dolu). Artik fis takildigi andaki
@@ -1446,7 +1451,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 42;
+const int FW_VER = 43;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1572,19 +1577,14 @@ bool espNowStart() {
 }
 
 void radioPause() {
+  // v43: telsiz KAPATILMAZ (esp_wifi_stop C6'da Bluetooth guncellemesini bozuyordu); yalniz nabiz gonderimi durur
   if (radioPaused) return;
-  esp_now_deinit();
-  esp_wifi_stop();
   radioPaused = true;
-  Serial.println("Guncelleme: panel telsizi durduruldu");
+  Serial.println("Guncelleme: kumanda nabzi durduruldu");
 }
 
 void radioResume() {
   if (!radioPaused) return;
-  esp_wifi_start();
-  radioLongRange();
-  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
-  espNowStart();
   radioPaused = false;
   radioResumedAt = millis();
   Serial.println("Panel telsizi yeniden acildi");
