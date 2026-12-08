@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 14,
+  "ver": 15,
   "file": "fw/panel.bin",
-  "note": "Kumanda baglantisi uzun menzil (LR) moduna gecti"
+  "note": "Guncellemeden sonra saat kaybolmaz"
  },
  "kumanda": {
   "ver": 33,
@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 41,
+  "ver": 42,
   "file": "fw/kumandac6.bin",
-  "note": "Sarja takinca telefondaki gibi: bip + 5 sn sarj ekrani; ana ekranda simsek"
+  "note": "Sarj sonu duzeltmesi: pil gercekten dolunca \"USB'YI CIKAR\"; Gecmis'te tarih bosluklu"
  }
 }
