@@ -10,8 +10,8 @@
   "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 36,
+  "ver": 37,
   "file": "fw/kumandac6.bin",
-  "note": "Yeni Ayarlar/Gecmis ekranlari; pil yuzdesi ilk tam sarjda (USB'YI CIKAR aninda) %90'a oturur"
+  "note": "Gecmis'te guncellemeden sonra da \"kac dk once\" yazar (ONC yerine)"
  }
 }
