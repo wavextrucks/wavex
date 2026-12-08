@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Halka daha parlak, korumada 5 sn'de 2 parlama; Gecmis'te uzun basisla asagi; Ayarlar'da anten secimi
+// GUNCELLEME NOTU: Ayarlar ve Gecmis ekranlari yenilendi: 4 ferah satir, sagda kaydirma cubugu
+// WAVEX Kumanda C6 v35 = v34 + Ayarlar ve Gecmis yeni gorunum: ustte baslik (sagda surum / olay sayisi), 4 satir
+//   12 piksel aralikla; Ayarlar'da ad solda, deger sagda, secili satir yuvarlak koseli ters renk; liste secime gore
+//   kayar. Gecmis'te uzun basis sonraki 4 olay (sonda basa doner). Ikisinde de sagda ince kaydirma cubugu.
+// (v34 notu:) Halka daha parlak, korumada 5 sn'de 2 parlama; Gecmis'te uzun basisla asagi; Ayarlar'da anten secimi
 // WAVEX Kumanda C6 v34 = v33 +
 //   1) Halka isigi: sonuk seviye arttirildi (30 -> 80). Koruma acikken 5 sn'de bir 2 kez parlar (eskiden 1).
 //      Panel baglantisi yokken 5 sn'de bir 3 kez parlar (koruma ile karismasin diye).
@@ -1246,7 +1250,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 34;
+const int FW_VER = 35;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1558,32 +1562,58 @@ void drawBattery() {
   pageDots();
 }
 
+// Liste ekranlari (Ayarlar, Gecmis) icin ortak cizimler (v35)
+void listHeader(const char *title, const char *right) {
+  oled.setTextSize(1);
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setCursor(2, 1);
+  oled.print(title);
+  oled.setCursor(126 - (int)strlen(right) * 6, 1);
+  oled.print(right);
+  oled.drawFastHLine(0, 11, 128, SSD1306_WHITE);
+}
+
+// Sagda ince kaydirma cubugu: toplam satir, gorunen satir, ilk gorunen
+void listScrollbar(int total, int visible, int top) {
+  if (total <= visible) return;
+  for (int y = 14; y < 62; y += 3) oled.drawPixel(125, y, SSD1306_WHITE);   // noktali yol
+  int h = 48 * visible / total;
+  if (h < 6) h = 6;
+  int maxTop = total - visible;
+  if (top > maxTop) top = maxTop;
+  int y = 14 + (48 - h) * top / maxTop;
+  oled.fillRect(124, y, 3, h, SSD1306_WHITE);
+}
+
+// Bir liste satiri: solda ad, sagda deger; secili satir yuvarlak koseli ters renk
+void listRow(int r, const char *label, const char *value, bool sel) {
+  int y = 14 + r * 12;
+  if (sel) {
+    oled.fillRoundRect(1, y, 120, 11, 2, SSD1306_WHITE);
+    oled.setTextColor(SSD1306_BLACK);
+  }
+  oled.setCursor(4, y + 2);
+  oled.print(label);
+  if (value && value[0]) {
+    oled.setCursor(118 - (int)strlen(value) * 6, y + 2);
+    oled.print(value);
+  }
+  oled.setTextColor(SSD1306_WHITE);
+}
+
 void drawSettings() {
-  char buf[24];
-  snprintf(buf, sizeof(buf), "AYARLAR  v%d", FW_VER);
-  centerText(buf, 0, 1);
-  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  char ver[8];
+  snprintf(ver, sizeof(ver), "v%d", FW_VER);
+  listHeader("AYARLAR", ver);
   const char* bn[3] = {"YUKSEK", "ORTA", "DUSUK"};
   const char* in[3] = {"30 SN", "1 DK", "2 DK"};
-  char rows[7][24];
-  snprintf(rows[0], 24, "Parlaklik: %s", bn[setBright]);
-  snprintf(rows[1], 24, "Ekran sure: %s", in[setIdle]);
-  snprintf(rows[2], 24, "Tus sesi: %s", setClick ? "ACIK" : "KAPALI");
-  snprintf(rows[3], 24, "Ses: %s", setSilent ? "SESSIZ" : "NORMAL");
-  snprintf(rows[4], 24, "Halka: %s", setRing ? "ACIK" : "KAPALI");
-  snprintf(rows[5], 24, "Anten: %s", setAntExt ? "HARICI" : "KART");
-  snprintf(rows[6], 24, "Cikis");
-  oled.setTextSize(1);
-  for (int i = 0; i < 7; i++) {
-    int y = 12 + i * 7;            // 7 satir: kisa bas = sec, uzun bas = degistir
-    if (i == setSel) {
-      oled.fillRect(0, y - 1, 128, 8, SSD1306_WHITE);
-      oled.setTextColor(SSD1306_BLACK);
-    }
-    oled.setCursor(3, y);
-    oled.print(rows[i]);
-    oled.setTextColor(SSD1306_WHITE);
-  }
+  const int N = 7;
+  const char *lab[N] = {"Parlaklik", "Ekran suresi", "Tus sesi", "Ses", "Halka isigi", "Anten", "Cikis"};
+  const char *val[N] = {bn[setBright], in[setIdle], setClick ? "ACIK" : "KAPALI", setSilent ? "SESSIZ" : "NORMAL",
+                        setRing ? "ACIK" : "KAPALI", setAntExt ? "HARICI" : "KART", ">"};
+  int top = (setSel <= 3) ? 0 : setSel - 3;   // secili satir hep gorunur, liste kayar
+  for (int r = 0; r < 4 && top + r < N; r++) listRow(r, lab[top + r], val[top + r], top + r == setSel);
+  listScrollbar(N, 4, top);
 }
 
 void drawChargeStop() {
@@ -1673,34 +1703,27 @@ void drawUnread() {
 }
 
 void drawHistory() {
-  char buf[28], ago[12];
-  snprintf(buf, sizeof(buf), "GECMIS (%d)", evCount);
-  centerText(buf, 0, 1);
-  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
-  oled.setTextSize(1);
+  char buf[28], ago[12], cnt[8];
+  snprintf(cnt, sizeof(cnt), "%d", evCount);
+  listHeader("GECMIS", cnt);
   if (evCount == 0) {
-    centerText("Olay yok", 28, 1);
+    centerText("Olay yok", 32, 1);
+    return;
   }
-  if (histOff >= evCount) histOff = 0;
-  for (int i = histOff; i < evCount && i < histOff + 4; i++) {
+  if (histOff >= evCount) histOff = 0;   // uzun basis 4 olay asagi iner, sonda basa doner
+  for (int r = 0; r < 4 && histOff + r < evCount; r++) {
+    int i = histOff + r;
     const char *l1, *l2, *sh;
     evText(evs[i].type, l1, l2, sh);
     if (evs[i].prev) snprintf(ago, sizeof(ago), "ONC");
     else agoText(evs[i].at, ago, sizeof(ago), true);
     if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s%s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
     else snprintf(buf, sizeof(buf), "%c%-5s%s", evs[i].unread ? '*' : ' ', ago, sh);
-    buf[21] = 0;
-    oled.setCursor(0, 13 + (i - histOff) * 10);
+    buf[20] = 0;                         // 20 karakter: kaydirma cubuguna degmez
+    oled.setCursor(0, 14 + r * 12 + 2);
     oled.print(buf);
   }
-  if (evCount > 4) {
-    int last = (histOff + 4 < evCount) ? histOff + 4 : evCount;
-    oled.setCursor(0, 56);
-    snprintf(buf, sizeof(buf), "%d-%d/%d UZUN:ALT", histOff + 1, last, evCount);
-    buf[15] = 0;
-    oled.print(buf);
-  }
-  pageDots();
+  listScrollbar(evCount, 4, histOff);
 }
 
 void drawOta() {
