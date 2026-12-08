@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 13,
+  "ver": 14,
   "file": "fw/panel.bin",
-  "note": "Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir"
+  "note": "Kumanda baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumanda": {
   "ver": 33,
