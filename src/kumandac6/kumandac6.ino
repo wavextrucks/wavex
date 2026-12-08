@@ -1,4 +1,10 @@
-// GUNCELLEME NOTU: Gecmis'te guncellemeden sonra da "kac dk once" yazar (ONC yerine)
+// GUNCELLEME NOTU: Gecmis'te gercek saat ve tarih (saat telefondan/panelden alinir)
+// WAVEX Kumanda C6 v38 = v37 + GERCEK SAAT: telefon uygulamasi kumandaya ya da panele baglaninca saati verir;
+//   panel (v13+) dakikada bir kumandaya yayinlar. Kumanda kapanip acilsa da panelin yanina gelince saati kendisi alir.
+//   Her olay gercek zamanla kaydedilir: Gecmis'te bugunku olaylar "22:15", eskiler "03.12"; okunmamis olay ekraninda
+//   "3 Ara 22:15". Saat gelmeden olan olaylar saat gelince geriye dogru hesaplanip doldurulur.
+//   Gecmis kayit bicimi degisti: guncellemede eski (saatsiz) gecmis silinir, bir kez.
+// (v37 notu:) Gecmis'te guncellemeden sonra da "kac dk once" yazar (ONC yerine)
 // WAVEX Kumanda C6 v37 = v36 + telefondan guncellemeyle yeniden baslarken gecen sure kaydedilir; acilista eski olaylarin
 //   zamani yeni saate kaydirilir, Gecmis'te "ONC" yerine "12dk", "2sa" yazar. Kumanda dugmeyle kapatilip acilirsa kapali
 //   kalinan sure bilinmedigi icin eski olaylar yine "ONC" yazar (gercek saat icin ileride telefondan saat alinacak).
@@ -329,7 +335,7 @@ const uint8_t CHANNEL = 1;
 const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 const char* SECRET = "wavex-k1";      // panel ile ayni olmali
 
-enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5 };
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5, T_TIME = 6, T_TZ = 7 };
 
 struct __attribute__((packed)) Msg {
   uint32_t magic;
@@ -510,16 +516,26 @@ void wake() {
 enum { EV_ALARM = 1, EV_PANEL_OFF, EV_RANGE, EV_LINK_BACK, EV_BAT_LOW, EV_BAT_CRIT, EV_ARMED, EV_ARMED_WEAK,
        EV_DISARMED, EV_ARM_FAIL, EV_NO_REPLY, EV_UPD_FAIL, EV_REMOTE_ON, EV_REMOTE_OFF,
        EV_RST_POWER, EV_RST_BROWNOUT, EV_RST_PANIC, EV_RST_WDT, EV_RST_SW, EV_RST_OTHER, EV_CHG_FULL };
-struct Ev { uint8_t type; uint8_t count; bool unread; uint8_t prev; unsigned long at, last; };   // prev=1: onceki acilistan
+struct Ev { uint8_t type; uint8_t count; bool unread; uint8_t prev; unsigned long at, last; uint32_t ep; };   // prev=1: onceki acilistan; ep: gercek zaman (UTC, 0 = bilinmiyor)
 const int EV_N = 20;
 const unsigned long EV_MERGE_MS = 1800000UL;   // ayni olay 30 dk icinde tekrarlarsa tek satir (x2, x3...)
 Ev evs[EV_N];          // evs[0] en yeni
 int evCount = 0;
 bool evDirty = false;            // gecmis degisti, kalici hafizaya yazilacak
 unsigned long evDirtyAt = 0;
-const uint8_t EV_STORE_VER = 1;
+const uint8_t EV_STORE_VER = 2;   // v38: ep alani eklendi
 
 void wake();
+
+// ---- Gercek saat (v38) ----
+#include <sys/time.h>
+bool timeOk = false;               // saat telefondan/panelden alindi mi
+int tzMin = 180;                   // saat dilimi (dk), Turkiye UTC+3; telefon/panel gonderir
+volatile bool rxTimePending = false, rxTzPending = false;
+volatile uint32_t rxEpoch = 0;
+volatile int rxTz = 180;
+
+uint32_t nowEpoch() { return timeOk ? (uint32_t)time(nullptr) : 0; }
 
 void addEvent(uint8_t type, bool unread) {
   unsigned long now = millis();
@@ -534,6 +550,7 @@ void addEvent(uint8_t type, bool unread) {
     evs[0].prev = 0;
     evs[0].at = now;
     evs[0].last = now;
+    evs[0].ep = nowEpoch();
     if (evCount < EV_N) evCount++;
   }
   if (unread) wake();
@@ -558,6 +575,7 @@ void handleEvStore() {
 void saveUptimeForRestart() {
   saveEvents();
   prefs.putULong("upt", millis());
+  prefs.putULong("ep", nowEpoch());     // guncellemeden sonra saat kaldigi yerden devam eder
 }
 
 // Acilista: onceki gecmisi geri yukle, sonra yeniden baslama sebebini olay olarak ekle
@@ -571,6 +589,14 @@ void loadEvents() {
   esp_reset_reason_t r = esp_reset_reason();
   unsigned long upt = prefs.getULong("upt", 0);
   prefs.putULong("upt", 0);
+  uint32_t savedEp = prefs.getULong("ep", 0);
+  prefs.putULong("ep", 0);
+  tzMin = prefs.getInt("tz", 180);
+  if (r == ESP_RST_SW && savedEp > 1700000000UL) {
+    struct timeval tv = {(time_t)(savedEp + 3), 0};   // yeniden baslama ~3 sn
+    settimeofday(&tv, nullptr);
+    timeOk = true;
+  }
   if (r == ESP_RST_SW && upt > 0) {
     // Guncelleme sonrasi: kapanma birkac saniye surdu; olay zamanlari yeni saate kaydirilir, "ONC" yazmaz
     for (int i = 0; i < evCount; i++) {
@@ -688,6 +714,12 @@ void storeMsg(const uint8_t *data, int len, int rssi) {
   } else if (m.type == T_SILENCE) {
     silId = m.id;
     silPending = true;
+  } else if (m.type == T_TIME) {
+    rxEpoch = ((uint32_t)m.a << 24) | ((uint32_t)m.b << 16) | m.id;
+    rxTimePending = true;
+  } else if (m.type == T_TZ) {
+    rxTz = (int)m.id - 1000;
+    rxTzPending = true;
   }
 }
 
@@ -1199,6 +1231,62 @@ void handleOwnBattery() {
   }
 }
 
+// Telefondan ya da panelden gelen saati uygula (v38)
+void handleTimeMsg() {
+  if (rxTzPending) {
+    rxTzPending = false;
+    int t = rxTz;
+    if (t >= -720 && t <= 840 && t != tzMin) { tzMin = t; prefs.putInt("tz", tzMin); }
+  }
+  if (!rxTimePending) return;
+  rxTimePending = false;
+  uint32_t ep = rxEpoch;
+  if (ep < 1700000000UL) return;
+  long diff = timeOk ? (long)ep - (long)time(nullptr) : 0;
+  if (!timeOk || diff > 2 || diff < -2) {
+    struct timeval tv = {(time_t)ep, 0};
+    settimeofday(&tv, nullptr);
+  }
+  if (!timeOk) {
+    timeOk = true;
+    // Saat gelmeden once (bu acilista) olan olaylar: geriye dogru hesapla
+    unsigned long nowMs = millis();
+    for (int i = 0; i < evCount; i++) {
+      if (!evs[i].prev && evs[i].ep == 0) evs[i].ep = ep - (nowMs - evs[i].at) / 1000;
+    }
+    evDirty = true;
+    evDirtyAt = millis();
+    Serial.printf("Saat alindi: %lu (dilim %+d dk)\n", (unsigned long)ep, tzMin);
+  }
+}
+
+// Olayin zamani: gercek saat varsa "22:15" (bugun) / "03.12" (eski) ya da uzun "3 Ara 22:15";
+// yoksa eski usul "kac dk once" ya da "ONC"
+void evWhen(int i, char *buf, int n, bool shortForm) {
+  if (evs[i].ep > 1700000000UL) {
+    static const char *AY[12] = {"Oca", "Sub", "Mar", "Nis", "May", "Haz", "Tem", "Agu", "Eyl", "Eki", "Kas", "Ara"};
+    time_t lt = (time_t)evs[i].ep + tzMin * 60;
+    struct tm e;
+    gmtime_r(&lt, &e);
+    if (shortForm) {
+      bool today = false;
+      if (timeOk) {
+        time_t nl = time(nullptr) + tzMin * 60;
+        struct tm nw;
+        gmtime_r(&nl, &nw);
+        today = (nw.tm_year == e.tm_year && nw.tm_yday == e.tm_yday);
+      }
+      if (today) snprintf(buf, n, "%02d:%02d", e.tm_hour, e.tm_min);
+      else snprintf(buf, n, "%02d.%02d", e.tm_mday, e.tm_mon + 1);
+    } else {
+      snprintf(buf, n, "%d %s %02d:%02d", e.tm_mday, AY[e.tm_mon], e.tm_hour, e.tm_min);
+    }
+    return;
+  }
+  if (evs[i].prev) snprintf(buf, n, shortForm ? "ONC" : "onceki acilista");
+  else agoText(evs[i].at, buf, n, shortForm);
+}
+
 void handleHello() {
   if (millis() - lastHello < HELLO_MS) return;
   lastHello = millis();
@@ -1279,7 +1367,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 37;
+const int FW_VER = 38;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1323,6 +1411,12 @@ class OtaCtrlCb : public BLECharacteristicCallbacks {
     String s = String(v.c_str());
     s.trim();
     if (s == "INFO") otaReq = 4;
+    else if (s.startsWith("TIME ")) {          // telefondan: "TIME <epoch UTC> <saat dilimi dk>"
+      int sp = s.indexOf(' ', 5);
+      rxEpoch = (uint32_t)strtoul(s.substring(5, sp > 0 ? sp : s.length()).c_str(), nullptr, 10);
+      rxTimePending = true;
+      if (sp > 0) { rxTz = s.substring(sp + 1).toInt(); rxTzPending = true; }
+    }
     else if (s.startsWith("BEGIN ")) { otaReqSize = (uint32_t)s.substring(6).toInt(); otaReq = 1; }
     else if (s == "END") otaReq = 2;
     else if (s == "ABORT") otaReq = 3;
@@ -1720,8 +1814,7 @@ void drawUnread() {
   oled.setTextColor(SSD1306_WHITE);
   centerText(l1, 14, strlen(l1) * 12 <= 124 ? 2 : 1);
   centerText(l2, 32, 1);
-  if (evs[i].prev) snprintf(buf, sizeof(buf), "onceki acilista");
-  else agoText(evs[i].at, buf, sizeof(buf), false);
+  evWhen(i, buf, sizeof(buf), false);
   if (evs[i].count > 1) {
     char b2[32];
     snprintf(b2, sizeof(b2), "%s x%d", buf, evs[i].count);
@@ -1745,8 +1838,7 @@ void drawHistory() {
     int i = histOff + r;
     const char *l1, *l2, *sh;
     evText(evs[i].type, l1, l2, sh);
-    if (evs[i].prev) snprintf(ago, sizeof(ago), "ONC");
-    else agoText(evs[i].at, ago, sizeof(ago), true);
+    evWhen(i, ago, sizeof(ago), true);
     if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s%s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
     else snprintf(buf, sizeof(buf), "%c%-5s%s", evs[i].unread ? '*' : ' ', ago, sh);
     buf[20] = 0;                         // 20 karakter: kaydirma cubuguna degmez
@@ -1919,6 +2011,7 @@ void loop() {
   handleAlarmSound();
   handleLink();
   handleHello();
+  handleTimeMsg();
   handleOta();
   buzUpdate();
   handleOwnBattery();
