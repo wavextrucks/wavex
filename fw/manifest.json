@@ -10,8 +10,8 @@
   "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 38,
+  "ver": 39,
   "file": "fw/kumandac6.bin",
-  "note": "Gecmis'te gercek saat ve tarih (saat telefondan/panelden alinir)"
+  "note": "Guncelleme sirasinda panel trafigi durur: panel kapatmadan guncellenir"
  }
 }
