@@ -1,4 +1,11 @@
-// GUNCELLEME NOTU: Sarja takinca telefondaki gibi: bip + 5 sn sarj ekrani; ana ekranda simsek
+// GUNCELLEME NOTU: Sarj sonu duzeltmesi: pil gercekten dolunca "USB'YI CIKAR"; Gecmis'te tarih bosluklu
+// WAVEX Kumanda C6 v42 = v41 +
+//   1) SARJ SONU: sarj akimi yatak yaylari/klemensten gecerken olculen gerilimi 0,1-0,2 V yuksek gosteriyordu; 3,50 V'ta
+//      uyari erken caliyordu (8 Aralik: uyari 3,49 V, fis cekilince pil 3,22 V = yari dolu). Artik fis takildigi andaki
+//      gerilim sicramasi (bu fark) olculur ve cikarilir: pilin kendi gerilimi 3,50 V olunca uyari. Fark bilinmiyorsa
+//      (sarjda acildiysa) 0,15 V varsayilir. Guvenlik siniri: olculen 3,80 V'ta her durumda uyari.
+//   2) Gecmis'te tarih ile olay arasina bosluk ("08.12 PIL BITIYOR").
+// (v41 notu:) Sarja takinca telefondaki gibi: bip + 5 sn sarj ekrani; ana ekranda simsek
 // WAVEX Kumanda C6 v41 = v40 +
 //   1) SARJ ANINDA ALGILANIR: fis takilinca pil gerilimi birden 25 mV+ sicrar; kumanda 1-2 sn'de anlar (eskiden 3,43 V
 //      beklenirdi). Fis cekilince gerilim duser, sarj biter. Acilista 3,43 V ustu yine "sarjda" sayilir.
@@ -1125,7 +1132,10 @@ void readChargeState() {
 // TP5000'in CHRG/STDBY uclari bagli degil ve modul 4,2 V ayarinda (LiFePO4 icin 3,6 V olmaliydi), kendi durmaz.
 // Kumanda ACIKKEN pil gerilimi izlenir; dolunca kullanici USB'yi elle cikarir.
 const int KCHG_ON_MV = 3430;        // dinlenen LiFePO4 bunu gecmez: ustu = USB'den sarj oluyor
-const int KCHG_STOP_MV = 3500;      // bu gerilimde "USB'YI CIKAR" (~%85-90)
+const int KCHG_STOP_MV = 3500;      // v42: pilin KENDI gerilimi (olculen - kablo/yay farki) bu degerde "USB'YI CIKAR"
+const int KCHG_ABS_MAX_MV = 3800;   // v42: olculen bu degerde her durumda uyari (guvenlik siniri)
+const int KCHG_OFS_DEFAULT = 150;   // v42: fark bilinmiyorsa (sarjda acildi) varsayilan kablo/yay farki
+int chgOffset = KCHG_OFS_DEFAULT;   // v42: fis takilinca olculen gerilim sicramasi (mV)
 const int KCHG_DROP_MV = 30;        // uyaridan sonra tepe gerilimden bu kadar dusus = USB cikarildi
 const int KUSB_DIRECT_MV = 4500;    // bunun ustu = XIAO dogrudan USB'den besleniyor (pil degil): uyari yok
 const unsigned long KCHG_BEEP_MS = 10000;
@@ -1149,6 +1159,7 @@ void updateChargeByVoltage(unsigned long now) {
     plugCount = unplugCount = 0;
   } else if (chgFirstRead) {
     kbatCharging = kbatMv >= KCHG_ON_MV;      // acilista: 3,43 V ustu = sarjda acildi
+    chgOffset = KCHG_OFS_DEFAULT;
     vBase = vChgAvg = kbatMv;
   } else if (!kbatCharging) {
     if (kbatMv - vBase >= KCHG_JUMP_MV) plugCount++;
@@ -1156,6 +1167,7 @@ void updateChargeByVoltage(unsigned long now) {
     if (plugCount >= 2 && !otaActive) {       // fis takildi
       kbatCharging = true;
       plugCount = 0;
+      chgOffset = constrain((int)(kbatMv - vBase), 20, 300);   // v42: kablo/yay farki
       vChgAvg = kbatMv;
       chgScreenUntil = millis() + 5000;
       buzStart(1, 90, 0);
@@ -1180,7 +1192,8 @@ void updateChargeByVoltage(unsigned long now) {
   }
   chgFirstRead = false;
   if (!chgStop) {
-    if (!usbDirect && kbatMv >= KCHG_STOP_MV) chgHiCount++;
+    int cellMv = kbatCharging ? kbatMv - chgOffset : kbatMv;   // v42: pilin kendi gerilimi
+    if (!usbDirect && (cellMv >= KCHG_STOP_MV || kbatMv >= KCHG_ABS_MAX_MV)) chgHiCount++;
     else chgHiCount = 0;
     if (chgHiCount >= 3) {          // ust uste 3 okuma (1,5 sn)
       chgStop = true;
@@ -1191,7 +1204,7 @@ void updateChargeByVoltage(unsigned long now) {
       savedPct = -100;              // hemen hafizaya yazilsin
       addEvent(EV_CHG_FULL, false);
       wake();
-      Serial.printf("SARJ DOLDU: %d mV -> USB'yi cikar!\n", kbatMv);
+      Serial.printf("SARJ DOLDU: olculen %d mV, fark %d mV -> USB'yi cikar!\n", kbatMv, chgOffset);
     }
   } else {
     if (kbatMv > chgPeakMv) chgPeakMv = kbatMv;
@@ -1433,7 +1446,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 41;
+const int FW_VER = 42;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -2004,8 +2017,8 @@ void drawHistory() {
     const char *l1, *l2, *sh;
     evText(evs[i].type, l1, l2, sh);
     evWhen(i, ago, sizeof(ago), true);
-    if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s%s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
-    else snprintf(buf, sizeof(buf), "%c%-5s%s", evs[i].unread ? '*' : ' ', ago, sh);
+    if (evs[i].count > 1) snprintf(buf, sizeof(buf), "%c%-5s %s x%d", evs[i].unread ? '*' : ' ', ago, sh, evs[i].count);
+    else snprintf(buf, sizeof(buf), "%c%-5s %s", evs[i].unread ? '*' : ' ', ago, sh);
     buf[20] = 0;                         // 20 karakter: kaydirma cubuguna degmez
     oled.setCursor(0, 14 + r * 12 + 2);
     oled.print(buf);
