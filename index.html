@@ -248,8 +248,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.5.9';
-const NEWS=['Saatler 12 saat düzeninde gösterilir (örnek: 4:48 PM).',
+const APP_VER='1.6.0';
+const NEWS=['Gerçek saat: uygulama panele ya da kumandaya bağlanınca saati onlara verir. Panel (v13) saati kumandaya iletir; kumanda (C6 v38) Geçmiş’te olayların saatini ve tarihini gösterir.',
+            'Saatler 12 saat düzeninde gösterilir (örnek: 4:48 PM).',
             'Karşılama ekranı şimdilik kaldırıldı: uygulama doğrudan açılır.',
             'Kumandaya sessiz mod (kumanda v30): Ayarlar > Ses. Hırsızlık alarmı sessizde de çalar.',
             'Panel v12: koruma açıkken mavi LED polis lambası gibi 3 kez çakar.',
@@ -598,6 +599,8 @@ async function otaOpen(server){
   await otaSend(o,'INFO');
   const info=await otaWait(o,t=>t.startsWith('INFO'),6000);
   const p=info.split(' ');o.name=p[1];o.ver=parseInt(p[2])||0;o.mtu=parseInt(p[3])||23;
+  // Cihaza telefonun saatini ver (panel v13+, kumanda C6 v38+; eski surumler yok sayar)
+  try{await otaSend(o,'TIME '+Math.floor(Date.now()/1000)+' '+(-new Date().getTimezoneOffset()));}catch(e){}
   return o;
 }
 function otaSend(o,txt){return gatt(()=>o.ctrl.writeValue(new TextEncoder().encode(txt)));}
