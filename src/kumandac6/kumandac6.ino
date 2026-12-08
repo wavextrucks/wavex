@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Gecmis'te gercek saat ve tarih (saat telefondan/panelden alinir)
+// GUNCELLEME NOTU: Guncelleme sirasinda panel trafigi durur: panel kapatmadan guncellenir
+// WAVEX Kumanda C6 v39 = v38 + telefondan guncelleme baslayinca kumandanin panel telsizi (Wi-Fi / ESP-NOW) tamamen
+//   durdurulur, radyo yalniz Bluetooth'a kalir; ekran saniyede bir cizilir. Guncelleme yarida kalirsa telsiz kendiliginden
+//   geri acilir (20 sn bip/uyari yok). Boylece panel acikken de guncelleme kesilmez; paneli kapatmaya gerek yok.
+// (v38 notu:) Gecmis'te gercek saat ve tarih (saat telefondan/panelden alinir)
 // WAVEX Kumanda C6 v38 = v37 + GERCEK SAAT: telefon uygulamasi kumandaya ya da panele baglaninca saati verir;
 //   panel (v13+) dakikada bir kumandaya yayinlar. Kumanda kapanip acilsa da panelin yanina gelince saati kendisi alir.
 //   Her olay gercek zamanla kaydedilir: Gecmis'te bugunku olaylar "22:15", eskiler "03.12"; okunmamis olay ekraninda
@@ -999,8 +1003,10 @@ void handleAlarmSound() {
 extern bool otaActive;
 
 // Guncelleme suruyor mu (kumandanin kendisi ya da panel): baglanti kopmasi bip caldirmaz
+extern unsigned long radioResumedAt;
 bool updateQuiet() {
   if (otaActive) return true;
+  if (radioResumedAt != 0 && millis() - radioResumedAt < 20000) return true;   // telsiz yeni acildi, panel gelsin
   return lastPanelUpd != 0 && millis() - lastPanelUpd < PANEL_UPD_GRACE_MS;
 }
 
@@ -1288,6 +1294,7 @@ void evWhen(int i, char *buf, int n, bool shortForm) {
 }
 
 void handleHello() {
+  if (otaActive) return;   // guncellemede telsiz kapali
   if (millis() - lastHello < HELLO_MS) return;
   lastHello = millis();
   int p = batPercent();
@@ -1367,7 +1374,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 38;
+const int FW_VER = 39;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1452,9 +1459,45 @@ void setupOtaService(BLEServer *srv) {
   BLEDevice::getAdvertising()->addServiceUUID(OTA_SVC);
 }
 
+// ---- Panel telsizi (ESP-NOW) acma / durdurma (v39) ----
+// Guncelleme sirasinda radyo yalniz Bluetooth'a birakilir; boylece guncelleme kesilmez.
+bool radioPaused = false;
+unsigned long radioResumedAt = 0;
+
+bool espNowStart() {
+  if (esp_now_init() != ESP_OK) return false;
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BCAST, 6);
+  peer.channel = CHANNEL;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+  esp_now_register_recv_cb(onRecv);
+  return true;
+}
+
+void radioPause() {
+  if (radioPaused) return;
+  esp_now_deinit();
+  esp_wifi_stop();
+  radioPaused = true;
+  Serial.println("Guncelleme: panel telsizi durduruldu");
+}
+
+void radioResume() {
+  if (!radioPaused) return;
+  esp_wifi_start();
+  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+  espNowStart();
+  radioPaused = false;
+  radioResumedAt = millis();
+  Serial.println("Panel telsizi yeniden acildi");
+}
+
 void otaStop(const char *why) {
   if (otaActive) Update.abort();
   otaActive = false;
+  radioResume();
   Serial.printf("Guncelleme durdu: %s\n", why);
 }
 
@@ -1482,6 +1525,7 @@ void handleOta() {
       otaLastAck = 0;
       if (otaSize > 0 && Update.begin(otaSize)) {
         otaActive = true;
+        radioPause();
         otaLastData = millis();
         Serial.printf("Guncelleme basladi: %lu bayt\n", (unsigned long)otaSize);
         otaNotify("OK");
@@ -1865,7 +1909,7 @@ void drawStandby() {
 
 void handleDisplay() {
   if (!oledOk) return;
-  if (millis() - lastDraw < DRAW_MS) return;
+  if (millis() - lastDraw < (otaActive ? 1000UL : DRAW_MS)) return;   // guncellemede ekran saniyede bir
   lastDraw = millis();
 
   if (millis() - bootAt < SPLASH_MS) return;   // acilis logosu ekranda
@@ -1979,18 +2023,11 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
-  if (esp_now_init() != ESP_OK) {
+  if (!espNowStart()) {
     Serial.println("HATA: ESP-NOW baslatilamadi");
     bool e = false;
     while (true) { e = !e; ledOut(e ? 255 : 0); delay(100); }
   }
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, BCAST, 6);
-  peer.channel = CHANNEL;
-  peer.ifidx = WIFI_IF_STA;
-  peer.encrypt = false;
-  esp_now_add_peer(&peer);
-  esp_now_register_recv_cb(onRecv);
   setupBle();
 
   int8_t txGuc = 0;
