@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir
+// GUNCELLEME NOTU: Kumanda baglantisi uzun menzil (LR) moduna gecti
+// WAVEX Panel v14 = v13 + ESP-NOW uzun menzil (LR, 250 kbps): kumanda ile daha uzak mesafede baglanti.
+//   Kumandalar da LR'ye gecmeli (Kumanda C6 v40, eski kumanda v33); once kumandalar guncellenir, sonra panel.
+// (v13 notu:) Gercek saat: telefondan alinir, dakikada bir kumandaya yayinlanir
 // WAVEX Panel v13 = v12 + GERCEK SAAT: telefon uygulamasi baglaninca saati (UTC) ve saat dilimini gonderir
 //   ("TIME <epoch> <dk>" OTA kontrol karakteristigine). Panel saati tutar ve dakikada bir ESP-NOW ile yayinlar
 //   (T_TIME: epoch a,b,id alanlarinda; T_TZ: saat dilimi). Kumanda C6 v38+ bu saatle Gecmis'e gercek saat yazar.
@@ -386,7 +389,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 13;
+const int FW_VER = 14;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -839,6 +842,28 @@ void handleLed() {
   else digitalWrite(LED_PIN, LOW);
 }
 
+// ---- ESP-NOW uzun menzil (LR) modu (v14) ----
+// Espressif'in uzun menzil modu: mesajlar 250 kbps ile, daha saglam gonderilir (menzil artar).
+// Alici hem LR hem normal mesaji alir (11b/g/n + LR), gonderim LR ile.
+#include "esp_idf_version.h"
+void radioLongRange() {
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+}
+
+void peerLongRange() {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
+  esp_now_rate_config_t rc = {};
+  rc.phymode = WIFI_PHY_MODE_LR;
+  rc.rate = WIFI_PHY_RATE_LORA_250K;
+  rc.ersu = false;
+  rc.dcm = false;
+  esp_err_t e = esp_now_set_peer_rate_config(BCAST, &rc);
+#else
+  esp_err_t e = esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_LORA_250K);
+#endif
+  Serial.printf("ESP-NOW uzun menzil (LR 250 kbps): %s\n", e == ESP_OK ? "acik" : "HATA");
+}
+
 void setup() {
   Serial.begin(115200);
   delay(300);
@@ -863,6 +888,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
+  radioLongRange();
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() != ESP_OK) {
     Serial.println("HATA: ESP-NOW baslatilamadi");
@@ -874,6 +900,7 @@ void setup() {
   peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   esp_now_add_peer(&peer);
+  peerLongRange();
   esp_now_register_recv_cb(onRecv);
 
   setupBle();
