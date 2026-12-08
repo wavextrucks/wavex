@@ -10,8 +10,8 @@
   "note": "Yeniden baslama sebebi kaydedilir; gecmis kapaninca silinmez"
  },
  "kumandac6": {
-  "ver": 33,
+  "ver": 34,
   "file": "fw/kumandac6.bin",
-  "note": "Guc butonu halka isigi; sarj dolunca \"USB'YI CIKAR\" uyarisi; baglanti yokken de sayfalar acilir"
+  "note": "Halka daha parlak, korumada 5 sn'de 2 parlama; Gecmis'te uzun basisla asagi; Ayarlar'da anten secimi"
  }
 }
