@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 19,
+  "ver": 20,
   "file": "fw/panel.bin",
-  "note": "Kumanda telefondan guncellenirken panel telsizi susar (panel acikken de guncelleme kesilmez)"
+  "note": "Kumandanin yeni surumunu uygulama soyler; kumanda Wi-Fi'dan kendini gunceller"
  },
  "kumanda": {
   "ver": 33,
