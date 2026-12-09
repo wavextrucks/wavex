@@ -1,4 +1,6 @@
 // GUNCELLEME NOTU: Panel Wi-Fi'a baglaninca kanali kendisi bulur; nabizda pil voltaji (bulut kaydi icin)
+//   3) SESSIZ GUNCELLEME: guncelleme baslayinca kumanda yalniz guncellemeyle ugrasir (pil, buzzer, isik, panel mesajlari durur).
+// (v45 ilk derlemesi hataliydi: kanal degiskenleri setup()'tan sonra tanimliydi, kumandaya eski v44 dosyasi gitti. Duzeltildi.)
 // WAVEX Kumanda C6 v45 = v44 +
 //   1) KANAL ARAMA: panel (v17+) ev Wi-Fi'ina baglaninca modemin kanalina gecer. Kumanda 4 sn panel duymazsa kanallari
 //      sirayla dener (son bilinen, 1, 6, 11, sonra digerleri; her birinde 1,1 sn). Paneli duydugu kanalda kalir ve
@@ -1621,12 +1623,14 @@ void radioPause() {
   // v43: telsiz KAPATILMAZ (esp_wifi_stop C6'da Bluetooth guncellemesini bozuyordu); yalniz nabiz gonderimi durur
   if (radioPaused) return;
   radioPaused = true;
-  Serial.println("Guncelleme: kumanda nabzi durduruldu");
+  esp_now_unregister_recv_cb();   // v45: guncellemede panel mesajlari islenmez (telsiz acik kalir)
+  Serial.println("Guncelleme: kumanda nabzi ve panel mesajlari durduruldu");
 }
 
 void radioResume() {
   if (!radioPaused) return;
   radioPaused = false;
+  esp_now_register_recv_cb(onRecv);
   radioResumedAt = millis();
   Serial.println("Panel telsizi yeniden acildi");
 }
@@ -2140,6 +2144,46 @@ void handleDisplay() {
   show();
 }
 
+// ---- v45: kanal arama (panel Wi-Fi'a baglaninca modemin kanalina gecer) ----
+const uint8_t CH_ORDER[] = {1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
+const unsigned long CH_HUNT_AFTER_MS = 4000;   // bu kadar panel duyulmazsa aramaya basla
+const unsigned long CH_DWELL_MS = 1100;        // her kanalda bekleme (panel saniyede bir yayinlar)
+uint8_t curCh = CHANNEL, savedCh = CHANNEL;
+int chIdx = -1;                                // -1 = once kayitli kanal
+unsigned long chHopAt = 0;
+bool chHunting = false;
+
+void setRadioCh(uint8_t c) {
+  if (c < 1 || c > 13) c = CHANNEL;
+  esp_wifi_set_channel(c, WIFI_SECOND_CHAN_NONE);
+  curCh = c;
+}
+
+void handleChannel() {
+  if (otaActive || radioPaused) return;
+  unsigned long now = millis();
+  bool heard = lastRx != 0 && now - lastRx < CH_HUNT_AFTER_MS;
+  if (heard) {
+    if (chHunting) {
+      chHunting = false;
+      Serial.printf("Panel %d. kanalda bulundu\n", curCh);
+    }
+    if (curCh != savedCh) { savedCh = curCh; prefs.putUChar("ch", savedCh); }
+    return;
+  }
+  if (now - bootAt < CH_HUNT_AFTER_MS) return;
+  if (!chHunting) { chHunting = true; chIdx = -1; chHopAt = now; Serial.println("Panel duyulmuyor: kanal araniyor"); }
+  if (now - chHopAt < CH_DWELL_MS) return;
+  chHopAt = now;
+  uint8_t next;
+  do {
+    chIdx++;
+    if (chIdx >= (int)sizeof(CH_ORDER)) chIdx = -1;
+    next = (chIdx < 0) ? savedCh : CH_ORDER[chIdx];
+  } while (chIdx >= 0 && next == savedCh);     // kayitli kanal listede tekrar denenmez
+  setRadioCh(next);
+}
+
 void setup() {
   Serial.begin(115200);
   // Harici U.FL anten: once anten anahtarini ac, sonra harici antene gec
@@ -2224,47 +2268,10 @@ void setup() {
                 oledOk ? "VAR" : "YOK", useSH1106 ? "SH1106" : "SSD1306", (int)esp_reset_reason());
 }
 
-// ---- v45: kanal arama (panel Wi-Fi'a baglaninca modemin kanalina gecer) ----
-const uint8_t CH_ORDER[] = {1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
-const unsigned long CH_HUNT_AFTER_MS = 4000;   // bu kadar panel duyulmazsa aramaya basla
-const unsigned long CH_DWELL_MS = 1100;        // her kanalda bekleme (panel saniyede bir yayinlar)
-uint8_t curCh = CHANNEL, savedCh = CHANNEL;
-int chIdx = -1;                                // -1 = once kayitli kanal
-unsigned long chHopAt = 0;
-bool chHunting = false;
-
-void setRadioCh(uint8_t c) {
-  if (c < 1 || c > 13) c = CHANNEL;
-  esp_wifi_set_channel(c, WIFI_SECOND_CHAN_NONE);
-  curCh = c;
-}
-
-void handleChannel() {
-  if (otaActive || radioPaused) return;
-  unsigned long now = millis();
-  bool heard = lastRx != 0 && now - lastRx < CH_HUNT_AFTER_MS;
-  if (heard) {
-    if (chHunting) {
-      chHunting = false;
-      Serial.printf("Panel %d. kanalda bulundu\n", curCh);
-    }
-    if (curCh != savedCh) { savedCh = curCh; prefs.putUChar("ch", savedCh); }
-    return;
-  }
-  if (now - bootAt < CH_HUNT_AFTER_MS) return;
-  if (!chHunting) { chHunting = true; chIdx = -1; chHopAt = now; Serial.println("Panel duyulmuyor: kanal araniyor"); }
-  if (now - chHopAt < CH_DWELL_MS) return;
-  chHopAt = now;
-  uint8_t next;
-  do {
-    chIdx++;
-    if (chIdx >= (int)sizeof(CH_ORDER)) chIdx = -1;
-    next = (chIdx < 0) ? savedCh : CH_ORDER[chIdx];
-  } while (chIdx >= 0 && next == savedCh);     // kayitli kanal listede tekrar denenmez
-  setRadioCh(next);
-}
-
 void loop() {
+  // v45: GUNCELLEMEDE YALNIZ GUNCELLEME: pil olcumu, buzzer, isik, kanal arama, panel mesajlari durur;
+  // ekran saniyede bir yalniz ilerlemeyi gosterir. (Kullanici istegi, 9 Aralik.)
+  if (otaActive) { handleOta(); buzUpdate(); handleDisplay(); return; }
   handleChannel();
   handleRadio();
   handleButton();
