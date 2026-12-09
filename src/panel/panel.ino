@@ -1,4 +1,10 @@
-// GUNCELLEME NOTU: Guncellemeden sonra saat kaybolmaz
+// GUNCELLEME NOTU: Gereksiz "kumanda baglantisi koptu" kayitlari kalkti
+// WAVEX Panel v16 = v15 + kumanda kopma esigi 10 sn -> 20 sn (KUMANDA_LOST_MS).
+//   9 Aralik: kumanda panelin dibindeyken (-21 dBm) uygulama Gecmis'inde 3 saatte ~10 kez "Kumanda baglantisi koptu"
+//   + ayni dakikada "yeniden baglandi" goruldu; kumandanin kendi Gecmis'inde hicbir kopma yoktu. Kumanda 3 sn'de bir
+//   nabiz yollar; 10 sn = yalniz 3 nabiz kacirmak (telsiz/Bluetooth paylasiminda olagan). 20 sn = 6 nabiz.
+//   Bu kayit yalniz bilgi icindir, alarm ya da sirene etkisi yok.
+// (v15 notu:) Guncellemeden sonra saat kaybolmaz
 // WAVEX Panel v15 = v14 + telefondan guncellemeyle yeniden baslarken saat kaydedilir, acilista kaldigi yerden devam
 //   eder (eskiden telefon yeniden baglanana kadar saat yoktu, kumanda da saat alamiyordu).
 // (v14 notu:) Kumanda baglantisi uzun menzil (LR) moduna gecti
@@ -131,7 +137,7 @@ const unsigned long STATUS_MS = 1000;
 const unsigned long STATUS_ALARM_MS = 300;
 const unsigned long BLE_MS = 1000;
 const unsigned long REPORT_MS = 5000;
-const unsigned long KUMANDA_LOST_MS = 10000;
+const unsigned long KUMANDA_LOST_MS = 20000;   // v16: 6 nabiz (kumanda 3 sn'de bir yollar)
 
 // ---- Durum ----
 bool armed = false;
@@ -392,7 +398,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 15;
+const int FW_VER = 16;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
