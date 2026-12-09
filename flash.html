@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WAVEX Kumanda USB Yükleme</title>
+<style>
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#15171c;color:#e8eaed;display:flex;justify-content:center}
+  main{max-width:640px;width:100%;padding:32px 20px}
+  h1{font-size:26px;margin:0 0 6px}
+  p{color:#aab0bb;line-height:1.5}
+  ol{line-height:1.8;color:#cfd3da}
+  button{font-size:20px;font-weight:700;border:0;border-radius:14px;padding:16px 26px;background:#3dd68c;color:#0d1a12;cursor:pointer;margin:14px 0}
+  button:disabled{background:#3a3f48;color:#8a909a;cursor:default}
+  .bar{height:14px;background:#262a31;border-radius:8px;overflow:hidden;margin:10px 0}
+  .bar i{display:block;height:100%;width:0;background:#4f8cff;transition:width .2s}
+  #st{font-size:18px;font-weight:600;min-height:28px}
+  pre{background:#0e1014;border-radius:10px;padding:12px;font-size:12px;color:#9aa3ad;max-height:260px;overflow:auto;white-space:pre-wrap}
+  .ok{color:#3dd68c}.err{color:#ff6b6b}
+</style>
+</head>
+<body>
+<main>
+  <h1>WAVEX Kumanda · USB ile yükleme</h1>
+  <p>Kumandanın içindeki küçük karttaki (XIAO) USB-C girişini kabloyla bilgisayara takın. Bu sayfa yazılımı doğrudan kablodan yükler. Ayarlar ve geçmiş silinmez.</p>
+  <ol>
+    <li>Kabloyu takın (veri taşıyan bir USB-C kablosu olmalı).</li>
+    <li><b>Yükle</b>'ye basın, açılan listede kumandayı seçin (genelde "USB JTAG/serial debug unit" ya da bir COM numarası), <b>Bağlan</b>.</li>
+    <li>Bitince kumanda kendiliğinden yeniden başlar.</li>
+  </ol>
+  <button id="go">Yükle</button>
+  <div id="st"></div>
+  <div class="bar"><i id="pb"></i></div>
+  <pre id="log"></pre>
+</main>
+<script type="module">
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.5.7/bundle.js";
+
+const $ = id => document.getElementById(id);
+const log = t => { $('log').textContent += t + '\n'; $('log').scrollTop = 1e9; };
+const st = (t, c) => { $('st').textContent = t; $('st').className = c || ''; };
+const term = { clean() {}, writeLine(d) { log(d); }, write(d) { $('log').textContent += d; } };
+
+// min_spiffs bolum tablosu: otadata 0xE000 (0x2000), app0 0x10000
+const OTADATA = 0xE000, OTADATA_LEN = 0x2000, APP0 = 0x10000;
+
+function toBinStr(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return s;
+}
+
+if (!('serial' in navigator)) {
+  st('Bu tarayıcı USB yüklemeyi desteklemiyor. Bilgisayarda Chrome ya da Edge ile açın.', 'err');
+  $('go').disabled = true;
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  let transport = null;
+  try {
+    st('Yazılım indiriliyor…');
+    const [mr, br] = await Promise.all([
+      fetch('fw/manifest.json?t=' + Date.now(), { cache: 'no-store' }),
+      fetch('fw/kumandac6.bin?t=' + Date.now(), { cache: 'no-store' })
+    ]);
+    const man = await mr.json();
+    const app = new Uint8Array(await br.arrayBuffer());
+    if (app[0] !== 0xE9) throw new Error('yazılım dosyası bozuk');
+    const ver = man.kumandac6 && man.kumandac6.ver;
+    log('Kumanda yazılımı v' + ver + ' (' + app.length + ' bayt)');
+
+    st('Kumandayı seçin…');
+    const port = await navigator.serial.requestPort({});
+    transport = new Transport(port, false);
+    const loader = new ESPLoader({ transport, baudrate: 460800, terminal: term });
+    st('Kumandaya bağlanılıyor…');
+    const chip = await loader.main();
+    log('Bağlandı: ' + chip);
+    if (!/C6/i.test(chip)) throw new Error('bağlanan kart ESP32-C6 değil (' + chip + ')');
+
+    st('Yükleniyor… kabloyu çıkarmayın');
+    const blank = new Uint8Array(OTADATA_LEN).fill(0xFF);   // acilista app0 secilsin
+    await loader.writeFlash({
+      fileArray: [
+        { data: toBinStr(blank), address: OTADATA },
+        { data: toBinStr(app), address: APP0 }
+      ],
+      flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep',
+      eraseAll: false, compress: true,
+      reportProgress: (i, w, t) => { if (i === 1) $('pb').style.width = Math.round(w / t * 100) + '%'; }
+    });
+    $('pb').style.width = '100%';
+    st('Yeniden başlatılıyor…');
+    await loader.after('hard_reset');
+    st('Tamam! Kumanda v' + ver + ' yüklendi. Kabloyu çıkarabilirsiniz; kumandanın Ayarlar ekranında v' + ver + ' görünmeli.', 'ok');
+  } catch (e) {
+    const m = (e && e.message) || String(e);
+    if (/No port selected/i.test(m)) st('Kumanda seçilmedi. Tekrar Yükle\'ye basın.', 'err');
+    else st('Yüklenemedi: ' + m + '. Kumandada BOOT tuşuna basılı tutup kabloyu takın, sonra tekrar deneyin.', 'err');
+    log('HATA: ' + m);
+  } finally {
+    try { if (transport) await transport.disconnect(); } catch (x) {}
+    $('go').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
