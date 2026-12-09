@@ -1,4 +1,15 @@
-// GUNCELLEME NOTU: Gereksiz "kumanda baglantisi koptu" kayitlari kalkti
+// GUNCELLEME NOTU: Wi-Fi ile buluta kayit (dakikada bir durum + olaylar); kumanda C6 v45 ile birlikte
+// WAVEX Panel v17 = v16 + BULUT KAYDI (gelistirme icin; urunde ayni kod GSM ile calisacak):
+//   - Uygulamadan (Ayarlar > Wi-Fi ve kayit) ev Wi-Fi adi/sifresi ve ThingSpeak yazma anahtari girilir, panel hafizasina
+//     yazilir (GitHub'a/koda HICBIR sifre yazilmaz). Bluetooth komutlari: "WIFI <ad>\t<sifre>", "TSKEY <anahtar>", "WIFIOFF".
+//   - Panel Wi-Fi'a baglaninca modemin kanalina gecer; ESP-NOW kumandayla o kanalda konusur. Kumanda C6 v45+ kanali kendisi
+//     bulur (eski kumanda/eski surum 1. kanalda kalir -> Wi-Fi acmadan ONCE kumanda v45'e guncellenmeli).
+//   - Baglanamazsa 20 sn sonra vazgecer, telsiz 1. kanala doner, 10 dk sonra yeniden dener (arada kanal atlamaz).
+//   - Dakikada bir ThingSpeak'e: 1 koruma, 2 isin alim %, 3 hiza, 4 kumanda bagli, 5 kumanda sinyal dBm, 6 kumanda pil %,
+//     7 kumanda pil mV, 8 kumanda nabiz kaybi (dakikadaki kacirilan nabiz). "status" alaninda son olaylar.
+//     Alarmda hemen (en az 16 sn arayla). Gonderim ayri gorevde: isin olcumu ve alarm hic beklemez.
+//   - Kumanda nabzinda (v45+) pil mV'si gelir (b alani); nabiz sira numarasindan kacirilan nabiz sayilir.
+// (v16 notu:) Gereksiz "kumanda baglantisi koptu" kayitlari kalkti
 // WAVEX Panel v16 = v15 + kumanda kopma esigi 10 sn -> 20 sn (KUMANDA_LOST_MS).
 //   9 Aralik: kumanda panelin dibindeyken (-21 dBm) uygulama Gecmis'inde 3 saatte ~10 kez "Kumanda baglantisi koptu"
 //   + ayni dakikada "yeniden baglandi" goruldu; kumandanin kendi Gecmis'inde hicbir kopma yoktu. Kumanda 3 sn'de bir
@@ -183,6 +194,10 @@ bool kLink = false;
 unsigned long kLastHello = 0;
 uint8_t kBat = 255;
 int8_t kRssi = 0;
+int kMv = 0;                         // v17: kumanda pil mV (0 = bilinmiyor)
+uint16_t kSeqLast = 0;
+bool kSeqValid = false;
+volatile uint32_t kMissed = 0;       // v17: kacirilan nabiz (bulut gonderiminde sifirlanir)
 
 // Telsizden gelenler (geri cagirmadan loop'a)
 volatile bool cmdPending = false;
@@ -192,9 +207,18 @@ volatile bool silencePending = false;
 volatile uint16_t silenceId = 0;
 volatile bool helloPending = false;
 volatile uint8_t helloBat = 255;
+volatile uint8_t helloMvCode = 0;    // v17: kumanda pil mV = 2500 + 5*kod (0 = bilinmiyor)
+volatile uint16_t helloSeqIn = 0;
 volatile int helloRssi = 0;
 
 Preferences prefs;
+
+// v17: Wi-Fi / bulut ayarlari (Bluetooth'tan gelir, loop'ta hafizaya yazilir)
+volatile int wifiCfgPending = 0;     // 1 WIFI, 2 TSKEY, 3 WIFIOFF
+String wifiCfgNew = "";
+String wSsid = "", wPass = "", tsKey = "";
+volatile uint8_t wifiState = 0;      // 0 kapali/ayar yok, 1 baglaniyor, 2 bagli, 3 baglanamadi (bekliyor)
+volatile int cloudLastCode = 0;      // son gonderimin HTTP cevabi (200 = tamam)
 
 // Bluetooth'tan gelen komut
 volatile int bleCmd = -1;          // -1 yok, 0 kapat, 1 kur, 2 sustur
@@ -213,7 +237,20 @@ uint8_t evCounter = 0;             // her yeni olayda artar (uygulama yeniden ok
 const char* EV_NAME[] = {"boot", "arm", "disarm", "refuse", "alarm", "alarmEnd", "kLost", "kBack", "silence"};
 enum { E_BOOT, E_ARM, E_DISARM, E_REFUSE, E_ALARM, E_ALARMEND, E_KLOST, E_KBACK, E_SILENCE };
 
+// v17: buluta gidecek olaylar (gonderilince temizlenir)
+String cloudEv = "";
+SemaphoreHandle_t cloudMtx = nullptr;   // v17: olay metni (iki cekirdek)
+volatile bool cloudUrgent = false;
+
 void addEvent(uint8_t t) {
+  {
+    String add = String(EV_NAME[t]);
+    if (t == E_ALARM) add += "(p" + String(lastPct) + ",K" + String(guardLvl + 1) + ")";
+    if (cloudMtx) xSemaphoreTake(cloudMtx, portMAX_DELAY);
+    if (cloudEv.length() < 200) { if (cloudEv.length()) cloudEv += " "; cloudEv += add; }
+    if (t == E_ALARM || t == E_BOOT) cloudUrgent = true;
+    if (cloudMtx) xSemaphoreGive(cloudMtx);
+  }
   for (int i = EV_MAX - 1; i > 0; i--) evs[i] = evs[i - 1];
   evs[0].t = t;
   evs[0].at = millis();
@@ -291,6 +328,8 @@ void storeMsg(const uint8_t *data, int len, int rssi) {
     silencePending = true;
   } else if (m.type == T_HELLO) {
     helloBat = m.a;
+    helloMvCode = m.b;
+    helloSeqIn = m.id;
     helloRssi = rssi;
     helloPending = true;
   }
@@ -320,6 +359,9 @@ class CmdCb : public BLECharacteristicCallbacks {
     if (s == "ARM") bleCmd = 1;
     else if (s == "DISARM") bleCmd = 0;
     else if (s == "SILENCE") bleCmd = 2;
+    else if (s.startsWith("WIFI ")) { wifiCfgNew = s.substring(5); wifiCfgPending = 1; }
+    else if (s.startsWith("TSKEY ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 2; }
+    else if (s == "WIFIOFF") { wifiCfgPending = 3; }
   }
 };
 
@@ -347,7 +389,7 @@ void fillBleStatus(uint8_t *b) {
   b[1] = (armed ? 1 : 0) | (alarmActive ? 2 : 0) | (kLink ? 4 : 0) | ((alarmId && alarmSilenced) ? 8 : 0);
   b[2] = 1;                              // test panelinde 1 isin
   b[3] = (uint8_t)hiza;
-  b[4] = 0;
+  b[4] = (uint8_t)(wifiState | ((cloudLastCode == 200) ? 0x10 : 0) | (tsKey.length() ? 0x20 : 0));   // v17
   b[5] = beamOk ? 1 : 0;
   b[6] = alarmId & 0xFF;
   b[7] = alarmId >> 8;
@@ -398,7 +440,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 16;
+const int FW_VER = 17;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -824,6 +866,17 @@ void handleKumanda() {
     kBat = b;
     kRssi = (int8_t)r;
     kLastHello = millis();
+    noInterrupts();
+    uint8_t mvc = helloMvCode;
+    uint16_t sq = helloSeqIn;
+    interrupts();
+    kMv = mvc ? 2500 + 5 * (int)mvc : 0;
+    if (kSeqValid) {
+      uint16_t gap = (uint16_t)(sq - kSeqLast);
+      if (gap > 1 && gap < 200) kMissed += gap - 1;   // 200'den buyuk = kumanda yeniden basladi
+    }
+    kSeqLast = sq;
+    kSeqValid = true;
     if (!kLink) {
       kLink = true;
       addEvent(E_KBACK);
@@ -874,7 +927,132 @@ void peerLongRange() {
   Serial.printf("ESP-NOW uzun menzil (LR 250 kbps): %s\n", e == ESP_OK ? "acik" : "HATA");
 }
 
+// ================= v17: WI-FI + BULUT KAYDI (ThingSpeak) =================
+#include <HTTPClient.h>
+const unsigned long WIFI_TRY_MS = 20000;      // bu surede baglanamazsa vazgec
+const unsigned long WIFI_RETRY_MS = 600000;   // 10 dk sonra yeniden dene
+const unsigned long CLOUD_MS = 60000;         // dakikada bir durum
+const unsigned long CLOUD_MIN_MS = 16000;     // ThingSpeak ucretsiz: en az 15 sn ara
+volatile bool wifiRestart = false;
+
+void handleWifiCfg() {
+  if (!wifiCfgPending) return;
+  int k = wifiCfgPending;
+  String v = wifiCfgNew;
+  wifiCfgPending = 0;
+  if (k == 1) {
+    int tab = v.indexOf('\t');
+    wSsid = tab >= 0 ? v.substring(0, tab) : v;
+    wPass = tab >= 0 ? v.substring(tab + 1) : "";
+    prefs.putString("wssid", wSsid);
+    prefs.putString("wpass", wPass);
+    Serial.printf("Wi-Fi ayari kaydedildi: %s\n", wSsid.c_str());
+  } else if (k == 2) {
+    v.trim();
+    tsKey = v;
+    prefs.putString("tskey", tsKey);
+    Serial.println("Bulut anahtari kaydedildi");
+  } else if (k == 3) {
+    wSsid = ""; wPass = "";
+    prefs.putString("wssid", ""); prefs.putString("wpass", "");
+    Serial.println("Wi-Fi kapatildi");
+  }
+  wifiRestart = true;
+  bleUpdate(true);
+}
+
+void wifiStop() {
+  WiFi.disconnect(false, false);
+  delay(50);
+  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);   // kumandanin bildigi kanala don
+}
+
+void cloudSend() {
+  String ev;
+  if (cloudMtx) xSemaphoreTake(cloudMtx, portMAX_DELAY);
+  ev = cloudEv; cloudEv = ""; cloudUrgent = false;
+  if (cloudMtx) xSemaphoreGive(cloudMtx);
+  uint32_t missed = kMissed; kMissed = 0;
+  String url = "http://api.thingspeak.com/update?api_key=" + tsKey;
+  url += "&field1=" + String(armed ? 1 : 0);
+  url += "&field2=" + String(lastPct);
+  url += "&field3=" + String(hiza);
+  url += "&field4=" + String(kLink ? 1 : 0);
+  if (kLink) {
+    url += "&field5=" + String((int)kRssi);
+    if (kBat != 255) url += "&field6=" + String(kBat);
+    if (kMv) url += "&field7=" + String(kMv);
+  }
+  url += "&field8=" + String(missed);
+  String st = "v" + String(FW_VER);
+  if (alarmActive) st += " ALARM";
+  if (ev.length()) st += " | " + ev;
+  st.replace(" ", "%20"); st.replace("|", "%7C"); st.replace("(", "%28"); st.replace(")", "%29"); st.replace(",", "%2C");
+  url += "&status=" + st;
+  HTTPClient http;
+  http.setTimeout(8000);
+  int code = -1;
+  if (http.begin(url)) { code = http.GET(); http.end(); }
+  cloudLastCode = code;
+  if (code != 200) {   // gonderilemeyen olaylar kaybolmasin
+    if (cloudMtx) xSemaphoreTake(cloudMtx, portMAX_DELAY);
+    if (ev.length() && cloudEv.length() + ev.length() < 220) cloudEv = ev + (cloudEv.length() ? " " : "") + cloudEv;
+    if (cloudMtx) xSemaphoreGive(cloudMtx);
+  }
+  Serial.printf("Bulut: %d\n", code);
+}
+
+// Ayri gorev (cekirdek 0): ana dongu (isin olcumu, alarm) hic beklemez
+void netTask(void *) {
+  unsigned long tryStart = 0, lastFail = 0, lastCloud = 0;
+  bool everFailed = false;
+  vTaskDelay(pdMS_TO_TICKS(5000));
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(500));
+    if (otaActive) continue;
+    if (wifiRestart) {
+      wifiRestart = false;
+      if (wifiState) wifiStop();
+      wifiState = 0; everFailed = false;
+    }
+    if (!wSsid.length()) { if (wifiState) { wifiStop(); wifiState = 0; } continue; }
+    unsigned long now = millis();
+    if (wifiState == 0 || (wifiState == 3 && now - lastFail >= WIFI_RETRY_MS)) {
+      Serial.printf("Wi-Fi'a baglaniyor: %s\n", wSsid.c_str());
+      WiFi.begin(wSsid.c_str(), wPass.c_str());
+      wifiState = 1; tryStart = now;
+      continue;
+    }
+    if (wifiState == 1) {
+      if (WiFi.status() == WL_CONNECTED) {
+        wifiState = 2;
+        Serial.printf("Wi-Fi bagli, kanal %d, IP %s\n", WiFi.channel(), WiFi.localIP().toString().c_str());
+        radioLongRange();
+        lastCloud = 0;
+      } else if (now - tryStart > WIFI_TRY_MS) {
+        Serial.println("Wi-Fi baglanamadi, 10 dk sonra yeniden");
+        wifiStop();
+        wifiState = 3; lastFail = now; everFailed = true;
+      }
+      continue;
+    }
+    if (wifiState == 2) {
+      if (WiFi.status() != WL_CONNECTED) {
+        Serial.println("Wi-Fi koptu");
+        wifiStop();
+        wifiState = 3; lastFail = now;
+        continue;
+      }
+      if (!tsKey.length()) continue;
+      bool due = lastCloud == 0 || now - lastCloud >= CLOUD_MS || (cloudUrgent && now - lastCloud >= CLOUD_MIN_MS);
+      if (due) { lastCloud = now; cloudSend(); }
+    }
+  }
+}
+// ================= v17 SONU =================
+
 void setup() {
+  cloudMtx = xSemaphoreCreateMutex();
   Serial.begin(115200);
   delay(300);
   pinMode(RX_PIN, INPUT);
@@ -906,7 +1084,7 @@ void setup() {
   }
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, BCAST, 6);
-  peer.channel = CHANNEL;
+  peer.channel = 0;          // v17: telsiz hangi kanaldaysa (Wi-Fi'a baglaninca modemin kanali)
   peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   esp_now_add_peer(&peer);
@@ -931,6 +1109,13 @@ void setup() {
     }
   }
   alarmId = prefs.getUShort("alarmId", 0);
+  wSsid = prefs.getString("wssid", "");
+  wPass = prefs.getString("wpass", "");
+  tsKey = prefs.getString("tskey", "");
+  WiFi.setAutoReconnect(false);   // kendimiz yonetiriz: kopunca kanal atlamasin
+  WiFi.persistent(false);
+  if (!cloudMtx) cloudMtx = xSemaphoreCreateMutex();
+  xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 1, nullptr, 0);
   plate = prefs.getString("plate", "");
   if (chPl) chPl->setValue((uint8_t *)plate.c_str(), plate.length());
   alarmSilenced = true;          // acilista eski alarm susturulmus sayilir
@@ -977,6 +1162,7 @@ void loop() {
   handleOta();
   handlePlate();
   handleTime();
+  handleWifiCfg();
 
   unsigned long period = alarmActive ? STATUS_ALARM_MS : STATUS_MS;
   if (millis() - lastStatus >= period) sendStatus();
