@@ -1,4 +1,11 @@
-// GUNCELLEME NOTU: Okunan uyari bir daha calmaz, uyari en fazla 2 kez; sarjda yuzde %89'u gecmez
+// GUNCELLEME NOTU: Panel Wi-Fi'a baglaninca kanali kendisi bulur; nabizda pil voltaji (bulut kaydi icin)
+// WAVEX Kumanda C6 v45 = v44 +
+//   1) KANAL ARAMA: panel (v17+) ev Wi-Fi'ina baglaninca modemin kanalina gecer. Kumanda 4 sn panel duymazsa kanallari
+//      sirayla dener (son bilinen, 1, 6, 11, sonra digerleri; her birinde 1,1 sn). Paneli duydugu kanalda kalir ve
+//      hafizaya yazar. Tum kanallar ~15 sn surer (baglanti uyarisi esigi de 15 sn).
+//   2) NABIZDA PIL VOLTAJI: b alani = (mV - 2500) / 5 (0 = bilinmiyor). Panel v17 bunu buluta yazar.
+//      Eski panel b alanini kullanmaz, sorun olmaz.
+// (v44 notu:) Okunan uyari bir daha calmaz, uyari en fazla 2 kez; sarjda yuzde %89'u gecmez
 // WAVEX Kumanda C6 v44 = v43 +
 //   1) UYARI TEKRARI SINIRI (8 Aralik: panel kapatildi, "PANEL KAPANDI" okundu, bilgi bipi 30 sn'de bir calmaya devam etti):
 //      Okundu denen (ya da susturulan) uyari bir daha bip CALMAZ. Okunmazsa risk durumuna gore en fazla:
@@ -1412,7 +1419,8 @@ void handleHello() {
   m.magic = MAGIC;
   m.type = T_HELLO;
   m.a = (p < 0) ? 255 : (uint8_t)p;
-  m.b = 0;
+  int mvc = (inaOk && kbatMv > 2500) ? (kbatMv - 2500) / 5 : 0;   // v45: pil voltaji
+  m.b = (uint8_t)constrain(mvc, 0, 255);
   m.id = ++helloSeq;
   m.sig = sigOf(m.type, m.a, m.b, m.id);
   esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
@@ -1484,7 +1492,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 44;
+const int FW_VER = 45;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1600,7 +1608,7 @@ bool espNowStart() {
   if (esp_now_init() != ESP_OK) return false;
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, BCAST, 6);
-  peer.channel = CHANNEL;
+  peer.channel = 0;          // v45: telsiz hangi kanaldaysa
   peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   esp_now_add_peer(&peer);
@@ -2195,7 +2203,9 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   radioLongRange();
-  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+  savedCh = prefs.getUChar("ch", CHANNEL);     // v45: son bilinen panel kanali
+  if (savedCh < 1 || savedCh > 13) savedCh = CHANNEL;
+  setRadioCh(savedCh);
   if (!espNowStart()) {
     Serial.println("HATA: ESP-NOW baslatilamadi");
     bool e = false;
@@ -2214,7 +2224,48 @@ void setup() {
                 oledOk ? "VAR" : "YOK", useSH1106 ? "SH1106" : "SSD1306", (int)esp_reset_reason());
 }
 
+// ---- v45: kanal arama (panel Wi-Fi'a baglaninca modemin kanalina gecer) ----
+const uint8_t CH_ORDER[] = {1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
+const unsigned long CH_HUNT_AFTER_MS = 4000;   // bu kadar panel duyulmazsa aramaya basla
+const unsigned long CH_DWELL_MS = 1100;        // her kanalda bekleme (panel saniyede bir yayinlar)
+uint8_t curCh = CHANNEL, savedCh = CHANNEL;
+int chIdx = -1;                                // -1 = once kayitli kanal
+unsigned long chHopAt = 0;
+bool chHunting = false;
+
+void setRadioCh(uint8_t c) {
+  if (c < 1 || c > 13) c = CHANNEL;
+  esp_wifi_set_channel(c, WIFI_SECOND_CHAN_NONE);
+  curCh = c;
+}
+
+void handleChannel() {
+  if (otaActive || radioPaused) return;
+  unsigned long now = millis();
+  bool heard = lastRx != 0 && now - lastRx < CH_HUNT_AFTER_MS;
+  if (heard) {
+    if (chHunting) {
+      chHunting = false;
+      Serial.printf("Panel %d. kanalda bulundu\n", curCh);
+    }
+    if (curCh != savedCh) { savedCh = curCh; prefs.putUChar("ch", savedCh); }
+    return;
+  }
+  if (now - bootAt < CH_HUNT_AFTER_MS) return;
+  if (!chHunting) { chHunting = true; chIdx = -1; chHopAt = now; Serial.println("Panel duyulmuyor: kanal araniyor"); }
+  if (now - chHopAt < CH_DWELL_MS) return;
+  chHopAt = now;
+  uint8_t next;
+  do {
+    chIdx++;
+    if (chIdx >= (int)sizeof(CH_ORDER)) chIdx = -1;
+    next = (chIdx < 0) ? savedCh : CH_ORDER[chIdx];
+  } while (chIdx >= 0 && next == savedCh);     // kayitli kanal listede tekrar denenmez
+  setRadioCh(next);
+}
+
 void loop() {
+  handleChannel();
   handleRadio();
   handleButton();
   handleCmd();
