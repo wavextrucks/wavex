@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 47,
+  "ver": 48,
   "file": "fw/kumandac6.bin",
-  "note": "Telefondan (Bluetooth) guncelleme yeniden saglam; Wi-Fi'dan kendini gunceller"
+  "note": "Sarj kendiliginden durur (yeni TP5000 3,6 V): USB'YI CIKAR uyarisi kalkti, dolunca DOLU %100"
  }
 }
