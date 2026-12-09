@@ -212,7 +212,7 @@ to{color:#1a0002;filter:none}}
       <div class="upd"><div><b>Panel</b><span id="uPanel">Panele bağlanınca kontrol edilir</span></div><button class="btn sm" id="uPanelBtn" hidden>Güncelle</button></div>
       <div class="upd"><div><b>Kumanda</b><span id="uKum">Kumandaya bağlanıp kontrol et</span></div><button class="btn sm ghost" id="uKumBtn">Bağlan</button></div>
       <div id="uProgWrap" hidden><div class="prog"><i id="uProg"></i></div><p class="note" id="uProgTxt"></p></div>
-      <p class="note">Güncelleme sırasında telefonu cihazın yakınında tut ve uygulamayı kapatma. Yarıda kalırsa cihaz eski sürümle çalışmaya devam eder.</p>
+      <p class="note">Güncelleme bitene kadar ekran açık kalır: telefonu cihazın yakınında tut, uygulamadan çıkma, telefonla fotoğraf çekme. Yarıda kalırsa cihaz eski sürümle çalışmaya devam eder.</p>
     </div>
     <h2>Panel bağlantısı</h2>
     <div class="card">
@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.10';
-const NEWS=['Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
+const APP_VER='1.8.11';
+const NEWS=['Güncelleme sırasında telefonun ekranı artık açık kalır. Ekran kapanınca ya da uygulamadan çıkılınca telefon gönderimi durduruyordu (kumanda gelen her şeyi yazmıştı, veri telefondan gelmez olmuştu). Güncelleme bitene kadar uygulamadan çıkmayın.',
+            'Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
             'Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
             'Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
             'Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
@@ -714,15 +715,28 @@ async function quietPanel(){
     return 'ok';
   }catch(e){try{dev.gatt.disconnect();}catch(x){}return 'olmadı ('+(e&&e.message||e)+')';}
 }
+// v1.8.11: guncellemede telefon ekrani kapanirsa ya da uygulamadan cikilirsa telefon sayfayi dondurur, gonderim durur.
+// Olcum (kumanda v51 ekrani): "zaman asimi 113/113KB" = kumanda gelen her bayti yazdi, veri telefondan gelmez oldu;
+// uygulama ise hata bile yazamadan %9'da donmus kaldi. Cozum: guncelleme boyunca ekran acik tutulur (Wake Lock),
+// ekran kapanir/uygulamadan cikilirsa sayilir ve sonuc yazisina eklenir.
+let wakeLk=null,otaHidden=0;
+async function keepAwake(on){
+  try{
+    if(on){if(!wakeLk&&navigator.wakeLock&&document.visibilityState==='visible'){wakeLk=await navigator.wakeLock.request('screen');wakeLk.addEventListener('release',()=>{wakeLk=null;});}}
+    else if(wakeLk){const w=wakeLk;wakeLk=null;await w.release();}
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{if(!otaBusy)return;if(document.hidden)otaHidden++;else keepAwake(true);});
 async function otaFlash(which){
   if(otaBusy)return;
   const o=which==='panel'?panelOta:kumOta;const m=await getManifest();const e=m&&o&&m[fwKey(which,o)];
   if(!o||!e)return;
   if(which==='panel'&&S&&S.armed){$('uProgWrap').hidden=false;$('uProgTxt').textContent='Önce sistemi kapat: koruma açıkken panel güncellenmez.';return;}
   otaBusy=true;const pw=$('uProgWrap'),pb=$('uProg'),pt=$('uProgTxt');pw.hidden=false;pb.style.width='0';
+  otaHidden=0;await keepAwake(true);
   if(which==='kumanda'&&o.ver===45){
     try{const r=await fetch(e.file+'?t='+Date.now(),{cache:'no-store'});const bin=new Uint8Array(await r.arrayBuffer());await kumDiag(o,bin);}catch(x){$('uProgTxt').textContent='Tanı yapılamadı: '+(x&&x.message||x);}
-    otaBusy=false;otaEndAt=Date.now();return;
+    otaBusy=false;otaEndAt=Date.now();keepAwake(false);return;
   }
   // v1.7.1: kumanda guncellenirken telefonun Bluetooth'u yalniz kumandayla konussun: panel baglantisi gecici kapatilir
   // (bitince kendiliginden yeniden baglanir; alarm calmaz). Iki baglanti ayni anda guncellemeyi kesiyordu.
@@ -767,7 +781,7 @@ async function otaFlash(which){
       catch(x){if(x.message!=='zaman aşımı')throw x;
         step='bitti';pt.textContent='Gönderim bitti. Kumanda yeniden başladıysa yeni sürüm yüklenmiştir: 1 dakika sonra Bağlan’a basıp sürüme bakın.';
         kumOta=null;try{kumDev&&kumDev.gatt.disconnect()}catch(y){}$('uKum').textContent='Sürümü kontrol için Bağlan';$('uKumBtn').textContent='Bağlan';$('uKumBtn').classList.add('ghost');
-        otaBusy=false;otaEndAt=Date.now();return;}
+        otaBusy=false;otaEndAt=Date.now();keepAwake(false);return;}
     }else await otaWait(o,t=>t==='DONE',20000);
     step='bitti';
     pt.textContent=`Tamam! ${which==='panel'?'Panel':'Kumanda'} v${e.ver} yüklendi, yeniden başlıyor.`;
@@ -777,10 +791,10 @@ async function otaFlash(which){
   }catch(err){
     const d=window._otaDbg?window._otaDbg():{step:'başlatma',sent:0,acked:0};window._otaDbg=null;
     // v1.8.2: hangi adimda kaldigi yazilir (ariza tespiti icin)
-    pt.textContent='Güncelleme yapılamadı: '+(err&&err.message||err)+` [adım: ${d.step}, giden: ${d.sent}, onaylanan: ${d.acked}, mtu: ${o.mtu}${quietRes?', panel sus: '+quietRes:''}${window._otaLost?', kayıp onay: '+window._otaLost():''}]. Cihaz eski sürümle çalışmaya devam ediyor.`;
+    pt.textContent=(otaHidden?'Telefon ekranı kapandığı ya da uygulamadan çıkıldığı için gönderim durdu. ':'')+'Güncelleme yapılamadı: '+(err&&err.message||err)+` [adım: ${d.step}, giden: ${d.sent}, onaylanan: ${d.acked}, mtu: ${o.mtu}${quietRes?', panel sus: '+quietRes:''}${window._otaLost?', kayıp onay: '+window._otaLost():''}, ekran kapandı: ${otaHidden}, ekran kilidi: ${wakeLk?'açık':'yok'}]. Cihaz eski sürümle çalışmaya devam ediyor.`;
     try{await otaSend(o,'ABORT')}catch(x){}
   }
-  otaBusy=false;otaEndAt=Date.now();
+  otaBusy=false;otaEndAt=Date.now();keepAwake(false);
 }
 async function kumandaConnect(){
   const p=btProblem();if(p){$('uKum').textContent=p;return;}
