@@ -1,4 +1,13 @@
-// GUNCELLEME NOTU: Telefondan (Bluetooth) guncelleme yeniden saglam; Wi-Fi'dan kendini gunceller
+// GUNCELLEME NOTU: Sarj kendiliginden durur (yeni TP5000 3,6 V): USB'YI CIKAR uyarisi kalkti, dolunca DOLU %100
+// WAVEX Kumanda C6 v48 = v47 + YENI SARJ KARTI (9-10 Aralik):
+//   Kumanda yeniden toplandi; yeni TP5000 3,6 V (LiFePO4) ayarinda, sarji kendisi bitirir (pilsiz olcum 3,55-3,65 V).
+//   1) "USB'YI CIKAR" uyarisi ve 10 sn'de bir bip KALKTI. Yalniz olculen gerilim 3,80 V'u gecerse (yanlis/bozuk sarj
+//      karti) guvenlik uyarisi verilir.
+//   2) DOLU: sarjdayken olculen gerilim 3,56 V ve ustunde 40 dk kalirsa (sabit gerilim evresi) pil dolu sayilir:
+//      ekran "DOLU %100", yuzde 100'e oturur, Gecmis'e "SARJ DOLDU" yazilir (bip yok).
+//   3) Sarjda tahmini yuzde %95'e kadar cikar (eskiden %89).
+//   (Esikler ilk sarj kaydina gore v49'da kesinlestirilecek.)
+// (v47 notu:) Telefondan (Bluetooth) guncelleme yeniden saglam; Wi-Fi'dan kendini gunceller
 // WAVEX Kumanda C6 v47 = v46 + TELEFONDAN GUNCELLEME DUZELTMESI (9 Aralik):
 //   v45'te eklenen "sessiz guncelleme" (guncellemede loop'un yalniz guncellemeyle ugrasmasi + panel mesaj alicisinin
 //   kapatilmasi) telefondan gelen yazilimi flasha yazdirmiyordu: veri Bluetooth'tan geliyor, kumanda ara onay
@@ -742,7 +751,7 @@ void evText(uint8_t t, const char *&l1, const char *&l2, const char *&sh) {
     case EV_RST_PANIC:    l1 = "YENIDEN";  l2 = "BASLADI: YAZILIM HATA"; sh = "RST:YAZILIM"; break;
     case EV_RST_WDT:      l1 = "YENIDEN";  l2 = "BASLADI: DONMA";        sh = "RST:DONMA"; break;
     case EV_RST_OTHER:    l1 = "YENIDEN";  l2 = "BASLADI: SEBEP ?";      sh = "RST:DIGER"; break;
-    case EV_CHG_FULL:     l1 = "SARJ";     l2 = "DOLDU: USB CIKAR";      sh = "SARJ DOLDU"; break;
+    case EV_CHG_FULL:     l1 = "SARJ";     l2 = "DOLDU";                 sh = "SARJ DOLDU"; break;
     default:            l1 = "OLAY";         l2 = "";                   sh = "OLAY"; break;
   }
 }
@@ -1225,7 +1234,10 @@ void readChargeState() {
 // TP5000'in CHRG/STDBY uclari bagli degil ve modul 4,2 V ayarinda (LiFePO4 icin 3,6 V olmaliydi), kendi durmaz.
 // Kumanda ACIKKEN pil gerilimi izlenir; dolunca kullanici USB'yi elle cikarir.
 const int KCHG_ON_MV = 3430;        // dinlenen LiFePO4 bunu gecmez: ustu = USB'den sarj oluyor
-const int KCHG_STOP_MV = 3500;      // v42: pilin KENDI gerilimi (olculen - kablo/yay farki) bu degerde "USB'YI CIKAR"
+const int KFULL_MV = 3560;          // v48: sarjda olculen bu degerin ustunde ...
+const unsigned long KFULL_MS = 2400000UL;   // v48: ... 40 dk kalirsa pil DOLU
+unsigned long fullSince = 0;        // v48
+bool chgDone = false;               // v48: bu sarjda dolu oldu
 const int KCHG_ABS_MAX_MV = 3800;   // v42: olculen bu degerde her durumda uyari (guvenlik siniri)
 const int KCHG_OFS_DEFAULT = 150;   // v42: fark bilinmiyorsa (sarjda acildi) varsayilan kablo/yay farki
 int chgOffset = KCHG_OFS_DEFAULT;   // v42: fis takilinca olculen gerilim sicramasi (mV)
@@ -1246,7 +1258,6 @@ int emptyCount = 0;                 // 2,95 V alti ust uste okuma (0,5 sn'de bir
 
 void updateChargeByVoltage(unsigned long now) {
   bool usbDirect = kbatMv >= KUSB_DIRECT_MV;
-  kbatFull = false;
   if (usbDirect) {
     kbatCharging = false;
     plugCount = unplugCount = 0;
@@ -1277,6 +1288,8 @@ void updateChargeByVoltage(unsigned long now) {
       unplugCount = 0;
       vBase = kbatMv;
       chgScreenUntil = 0;
+      chgDone = false;
+      fullSince = 0;
       buzStart(1, 90, 0);
       Serial.printf("SARJ: fis cekildi (%d mV)\n", kbatMv);
     } else if (unplugCount == 0) {
@@ -1285,19 +1298,16 @@ void updateChargeByVoltage(unsigned long now) {
   }
   chgFirstRead = false;
   if (!chgStop) {
-    int cellMv = kbatCharging ? kbatMv - chgOffset : kbatMv;   // v42: pilin kendi gerilimi
-    if (!usbDirect && (cellMv >= KCHG_STOP_MV || kbatMv >= KCHG_ABS_MAX_MV)) chgHiCount++;
+    // v48: sarj karti 3,6 V'ta kendisi durur; uyari yalniz guvenlik siniri asilirsa (yanlis/bozuk kart)
+    if (!usbDirect && kbatMv >= KCHG_ABS_MAX_MV) chgHiCount++;
     else chgHiCount = 0;
     if (chgHiCount >= 3) {          // ust uste 3 okuma (1,5 sn)
       chgStop = true;
       chgPeakMv = kbatMv;
       chgDropCount = 0;
       lastChgBeep = 0;
-      socPct = 90;                  // v36: kesin kalibrasyon noktasi (yuksek ya da dusuk, hep 90)
-      savedPct = -100;              // hemen hafizaya yazilsin
-      addEvent(EV_CHG_FULL, false);
       wake();
-      Serial.printf("SARJ DOLDU: olculen %d mV, fark %d mV -> USB'yi cikar!\n", kbatMv, chgOffset);
+      Serial.printf("GUVENLIK: sarj gerilimi cok yuksek (%d mV) -> USB'yi cikar!\n", kbatMv);
     }
   } else {
     if (kbatMv > chgPeakMv) chgPeakMv = kbatMv;
@@ -1318,6 +1328,24 @@ void updateChargeByVoltage(unsigned long now) {
       wake();
     }
   }
+}
+
+// v48: DOLU tespiti (sarjda 3,56 V ustu 40 dk = sabit gerilim evresinin sonu)
+void updateFull(unsigned long now) {
+  if (!kbatCharging || chgStop) { fullSince = 0; kbatFull = false; return; }
+  if (kbatMv >= KFULL_MV) {
+    if (fullSince == 0) fullSince = now;
+    if (!chgDone && now - fullSince >= KFULL_MS) {
+      chgDone = true;
+      socPct = 100;
+      savedPct = -100;
+      addEvent(EV_CHG_FULL, false);
+      Serial.printf("SARJ DOLDU (%d mV, %lu dk)\n", kbatMv, (now - fullSince) / 60000UL);
+    }
+  } else if (!chgDone) {
+    fullSince = 0;
+  }
+  kbatFull = chgDone;
 }
 
 void handleOwnBattery() {
@@ -1341,6 +1369,7 @@ void handleOwnBattery() {
   kbatMv = (bus >> 3) * 4;                         // 4 mV/bit
   kbatMaAvg = (kbatMaAvg <= 0) ? kbatMa : kbatMaAvg * 0.95f + kbatMa * 0.05f;
   updateChargeByVoltage(now);
+  updateFull(now);
 
   if (socPct < 0) {
     // Acilis: hafizadaki yuzde, gerekirse gerilimle duzeltilir
@@ -1357,7 +1386,7 @@ void handleOwnBattery() {
   } else if (kbatCharging) {
     if (!chgStop) {
       socPct += (CHG_MA - kbatMa) * dt / 3600.0f / CAP_MAH * 100.0f;
-      if (socPct > 89) socPct = 89;   // v44: sarj akimi olculemiyor; %90 yalniz "USB'YI CIKAR" ile
+      if (socPct > 95) socPct = 95;   // v48: tahmini; %100 yalniz DOLU ile
     }
     if (socPct > 99) socPct = 99;
   } else {
@@ -1552,7 +1581,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 47;
+const int FW_VER = 48;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -2029,7 +2058,7 @@ void drawChargeStop() {
   centerText("CIKAR", 20, 2);
   snprintf(buf, sizeof(buf), "Pil: %d.%02d V", kbatMv / 1000, (kbatMv % 1000) / 10);
   centerText(buf, 42, 1);
-  centerText("Sarj elle durdurulur", 54, 1);
+  centerText("Sarj gerilimi yuksek!", 54, 1);
   oled.setTextColor(SSD1306_WHITE);
 }
 
