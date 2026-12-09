@@ -259,7 +259,7 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.3';
+const APP_VER='1.8.4';
 const NEWS=['Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
             'Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
             'Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
@@ -676,12 +676,37 @@ async function checkUpdate(which){
     if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlı';btn.classList.add('ghost');}
   }
 }
+// v1.8.4: kumanda C6 v45 ariza tespiti: guncelleme alma kisminin hangi adimda takildigini olcer (dosya yazmaz, sonunda iptal eder)
+async function kumDiag(o,bin){
+  const pt=$('uProgTxt'),L=[],seen=[];const t0=Date.now();
+  const take=()=>{while(o.q.length)seen.push(((Date.now()-t0)/1000).toFixed(1)+'s '+o.q.shift().slice(0,24));};
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const probe=async(cmd,pre,ms)=>{take();try{await otaSend(o,cmd);}catch(e){return 'yazılamadı';}
+    const end=Date.now()+ms;while(Date.now()<end){await sleep(100);const i=o.q.findIndex(t=>t.startsWith(pre));if(i>=0){const t=o.q.splice(i,1)[0];take();return 'var('+((Date.now()-t0)/1000).toFixed(1)+'s)';}}take();return 'YOK';};
+  pt.textContent='Arıza tespiti yapılıyor (yaklaşık 40 sn), kumandanın ekranına bakın…';
+  L.push('1 bilgi: '+await probe('INFO','INFO',4000));
+  L.push('2 başla: '+await probe('BEGIN '+bin.length,'OK',15000));
+  await sleep(1500);
+  L.push('3 başla sonrası bilgi: '+await probe('INFO','INFO',4000));
+  let sent=0,werr='';const ts=Date.now();
+  try{while(sent<6144){const part=bin.subarray(sent,sent+240);await gatt(()=>o.data.writeValue(part));sent+=part.length;}}catch(e){werr=' hata:'+(e&&e.message||e);}
+  L.push('4 veri: '+sent+' bayt '+((Date.now()-ts)/1000).toFixed(1)+'s'+werr);
+  await sleep(3000);take();
+  L.push('5 veri sonrası bilgi: '+await probe('INFO','INFO',4000));
+  L.push('6 iptal: '+await probe('ABORT','ABORT',4000));
+  L.push('gelenler: '+(seen.join(' | ')||'hiç'));
+  pt.textContent='TANI SONUCU (ekran görüntüsü alın): '+L.join(' · ');
+}
 async function otaFlash(which){
   if(otaBusy)return;
   const o=which==='panel'?panelOta:kumOta;const m=await getManifest();const e=m&&o&&m[fwKey(which,o)];
   if(!o||!e)return;
   if(which==='panel'&&S&&S.armed){$('uProgWrap').hidden=false;$('uProgTxt').textContent='Önce sistemi kapat: koruma açıkken panel güncellenmez.';return;}
   otaBusy=true;const pw=$('uProgWrap'),pb=$('uProg'),pt=$('uProgTxt');pw.hidden=false;pb.style.width='0';
+  if(which==='kumanda'&&o.ver===45){
+    try{const r=await fetch(e.file+'?t='+Date.now(),{cache:'no-store'});const bin=new Uint8Array(await r.arrayBuffer());await kumDiag(o,bin);}catch(x){$('uProgTxt').textContent='Tanı yapılamadı: '+(x&&x.message||x);}
+    otaBusy=false;otaEndAt=Date.now();return;
+  }
   // v1.7.1: kumanda guncellenirken telefonun Bluetooth'u yalniz kumandayla konussun: panel baglantisi gecici kapatilir
   // (bitince kendiliginden yeniden baglanir; alarm calmaz). Iki baglanti ayni anda guncellemeyi kesiyordu.
   if(which==='kumanda'&&dev&&dev.gatt&&dev.gatt.connected){try{dev.gatt.disconnect();}catch(x){}await new Promise(r=>setTimeout(r,800));}
