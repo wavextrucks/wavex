@@ -259,7 +259,7 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.7';
+const APP_VER='1.8.8';
 const NEWS=['Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
             'Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
             'Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
@@ -737,11 +737,15 @@ async function otaFlash(which){
     // v1.8.7: kumandada telsiz anlik tikanabiliyor; yazma 45 sn, onay 60 sn beklenir (kopmadan devam etsin)
     const wr=(!isKum&&o.data.writeValueWithoutResponse)?(d=>gatt(()=>o.data.writeValueWithoutResponse(d))):(d=>{step='veri: yazma';return gatt(()=>o.data.writeValue(d),isKum?45000:10000).then(r=>{step='veri';return r;});});
     // v1.8.3: kumanda C6 v45 ara onay (ACK) gondermiyor; ilk 8 KB'ta onay gelmezse 'kor mod': her parca yanitli yazmayla gider, ilerleme gidenle hesaplanir
-    let blind=false;
+    let blind=false,lostAck=0;window._otaLost=()=>lostAck;
     while(sent<bin.length){
       while(!blind&&sent-acked>8192){
-        try{step='veri: onay';const a=await otaWait(o,t=>t.startsWith('ACK'),acked>0?(isKum?60000:30000):4000);acked=parseInt(a.split(' ')[1])||acked;step='veri';}
-        catch(x){if(isKum&&acked===0&&x.message==='zaman aşımı'){blind=true;step='kör';}else throw x;}
+        try{step='veri: onay';const a=await otaWait(o,t=>t.startsWith('ACK'),acked>0?(isKum?6000:30000):4000);acked=parseInt(a.split(' ')[1])||acked;step='veri';}
+        catch(x){if(isKum&&acked===0&&x.message==='zaman aşımı'){blind=true;step='kör';}
+          // v1.8.8: kumandanin "aldim" bildirimi Bluetooth yogunken kaybolabiliyor (kumanda yazmaya devam ediyor, uygulama
+          // bekleyip duruyordu). 6 sn gelmezse kayip say, 4 KB daha gonder; bir sonraki bildirim gercek durumu gosterir.
+          else if(isKum&&x.message==='zaman aşımı'&&lostAck<40){lostAck++;acked=Math.max(acked,sent-4096);step='veri';}
+          else throw x;}
       }
       const part=bin.subarray(sent,Math.min(sent+chunk,bin.length));await wr(part);sent+=part.length;
       while(o.q.length&&o.q[0].startsWith('ACK')){acked=parseInt(o.q.shift().split(' ')[1])||acked;}
@@ -749,11 +753,11 @@ async function otaFlash(which){
       const sec=(Date.now()-t0)/1000,rate=done/Math.max(sec,1),rem=rate>0?Math.round((bin.length-done)/rate):0;
       pt.textContent=`Yükleniyor %${p}`+(rem?` · yaklaşık ${rem<60?rem+' sn':Math.round(rem/60)+' dk'} kaldı`:'');
     }
-    if(!blind){while(acked<bin.length){const a=await otaWait(o,t=>t.startsWith('ACK'),20000);acked=parseInt(a.split(' ')[1])||acked;}}
+    if(!blind){try{while(acked<bin.length){const a=await otaWait(o,t=>t.startsWith('ACK'),isKum?8000:20000);acked=parseInt(a.split(' ')[1])||acked;}}catch(x){if(!isKum||x.message!=='zaman aşımı')throw x;lostAck++;}}
     else await new Promise(r=>setTimeout(r,3000));
     pb.style.width='100%';pt.textContent='Doğrulanıyor…';
     await otaSend(o,'END');
-    if(blind){
+    if(blind||(isKum&&lostAck>0)){
       try{await otaWait(o,t=>t==='DONE',30000);}
       catch(x){if(x.message!=='zaman aşımı')throw x;
         step='bitti';pt.textContent='Gönderim bitti. Kumanda yeniden başladıysa yeni sürüm yüklenmiştir: 1 dakika sonra Bağlan’a basıp sürüme bakın.';
@@ -768,7 +772,7 @@ async function otaFlash(which){
   }catch(err){
     const d=window._otaDbg?window._otaDbg():{step:'başlatma',sent:0,acked:0};window._otaDbg=null;
     // v1.8.2: hangi adimda kaldigi yazilir (ariza tespiti icin)
-    pt.textContent='Güncelleme yapılamadı: '+(err&&err.message||err)+` [adım: ${d.step}, giden: ${d.sent}, onaylanan: ${d.acked}, mtu: ${o.mtu}${quietRes?', panel sus: '+quietRes:''}]. Cihaz eski sürümle çalışmaya devam ediyor.`;
+    pt.textContent='Güncelleme yapılamadı: '+(err&&err.message||err)+` [adım: ${d.step}, giden: ${d.sent}, onaylanan: ${d.acked}, mtu: ${o.mtu}${quietRes?', panel sus: '+quietRes:''}${window._otaLost?', kayıp onay: '+window._otaLost():''}]. Cihaz eski sürümle çalışmaya devam ediyor.`;
     try{await otaSend(o,'ABORT')}catch(x){}
   }
   otaBusy=false;otaEndAt=Date.now();
