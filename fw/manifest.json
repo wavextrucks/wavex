@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 44,
+  "ver": 45,
   "file": "fw/kumandac6.bin",
-  "note": "Okunan uyari bir daha calmaz, uyari en fazla 2 kez; sarjda yuzde %89'u gecmez"
+  "note": "Panel Wi-Fi'a baglaninca kanali kendisi bulur; nabizda pil voltaji (bulut kaydi icin)"
  }
 }
