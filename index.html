@@ -212,7 +212,7 @@ to{color:#1a0002;filter:none}}
       <div class="upd"><div><b>Panel</b><span id="uPanel">Panele bağlanınca kontrol edilir</span></div><button class="btn sm" id="uPanelBtn" hidden>Güncelle</button></div>
       <div class="upd"><div><b>Kumanda</b><span id="uKum">Kumandaya bağlanıp kontrol et</span></div><button class="btn sm ghost" id="uKumBtn">Bağlan</button></div>
       <div id="uProgWrap" hidden><div class="prog"><i id="uProg"></i></div><p class="note" id="uProgTxt"></p><p class="note" id="uDbg" style="font-size:12px;opacity:.75"></p></div>
-      <p class="note">Güncelleme bitene kadar ekran açık kalır: telefonu cihazın yakınında tut, uygulamadan çıkma, telefonla fotoğraf çekme. Yarıda kalırsa cihaz eski sürümle çalışmaya devam eder.</p>
+      <p class="note">Panel telefondan güncellenir: güncelleme bitene kadar ekran açık kalır, telefonu panelin yakınında tut, uygulamadan çıkma. Kumanda yeni yazılımı Wi-Fi’dan kendisi indirir (sahada: telefonun internet paylaşımı). Yarıda kalırsa cihaz eski sürümle çalışmaya devam eder.</p>
     </div>
     <h2>Panel bağlantısı</h2>
     <div class="card">
@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.12';
-const NEWS=['Güncelleme sırasında ilerlemenin altında canlı durum satırı görünür (saat, son gönderim, bağlantı, ekran). Güncelleme yarıda kalırsa bu satırın ekran görüntüsü arızanın yerini gösterir.',
+const APP_VER='1.8.13';
+const NEWS=['Kumanda (XIAO C6) artık yalnız Wi-Fi’dan güncellenir: “Panele bağlan”a basmanız yeter, kumanda yeni yazılımı birkaç dakikada kendisi indirir. Ev Wi-Fi’ı yoksa önce telefonun internet paylaşımını açın. (Ölçüm: kumandanın Bluetooth’u uzun aktarımda susuyor; Wi-Fi yolu 3/3 başarılı.) Panel telefondan güncellenmeye devam eder.',
+            'Güncelleme sırasında ilerlemenin altında canlı durum satırı görünür (saat, son gönderim, bağlantı, ekran). Güncelleme yarıda kalırsa bu satırın ekran görüntüsü arızanın yerini gösterir.',
             'Güncelleme sırasında telefonun ekranı artık açık kalır. Ekran kapanınca ya da uygulamadan çıkılınca telefon gönderimi durduruyordu (kumanda gelen her şeyi yazmıştı, veri telefondan gelmez olmuştu). Güncelleme bitene kadar uygulamadan çıkmayın.',
             'Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
             'Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
@@ -674,6 +675,16 @@ async function checkUpdate(which){
   if(!o)return;
   const m=await getManifest(), e=m&&m[fwKey(which,o)];
   if(!e){el.textContent=`Sürüm v${o.ver} · güncelleme bilgisi alınamadı`;if(which==='panel')btn.hidden=true;else{btn.textContent='Bağlı';btn.classList.add('ghost');}return;}
+  // v1.8.13: kumanda C6 Bluetooth'tan guncellenmez (10 Aralik olcumu: C6'nin Bluetooth'u uzun aktarimda iki yonde susuyor);
+  // yeni surumu Wi-Fi'dan kendisi indirir (uygulama panele baglaninca KUMVER ile haber verir).
+  if(which==='kumanda'&&fwKey(which,o)==='kumandac6'){
+    if(e.ver>o.ver){
+      el.textContent=`Sürüm v${o.ver} → yeni v${e.ver}. Kumanda yeni yazılımı Wi-Fi’dan kendisi indirir: panel Wi-Fi’a bağlıyken “Panele bağlan”a basın ve birkaç dakika bekleyin (koruma kapalı, kumanda pili %25 üstü ya da şarjda). Ev Wi-Fi’ı yoksa önce telefonun internet paylaşımını açın.`;
+      const ban=$('updBan');ban.hidden=false;ban.innerHTML=`<b>Kumanda için yeni yazılım var (v${e.ver}).</b> “Panele bağlan”a basın, kumanda Wi-Fi’dan kendisi güncellenir.`;
+      ban.onclick=()=>{document.querySelector('nav button[data-v=ayar]').click();};
+    }else el.textContent=`Sürüm v${o.ver} · güncel`;
+    btn.textContent='Bağlı';btn.classList.add('ghost');return;
+  }
   if(e.ver>o.ver){
     el.textContent=`Sürüm v${o.ver} → yeni v${e.ver}: ${e.note||''}`;
     btn.hidden=false;btn.textContent='Güncelle';btn.classList.remove('ghost');
