@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 50,
+  "ver": 51,
   "file": "fw/kumandac6.bin",
-  "note": "Telefondan (Bluetooth) guncelleme testi icin surum (icerik v49 ile ayni)"
+  "note": "Telefondan guncelleme durursa sebebi kumanda ekraninda yazar (ariza tespiti)"
  }
 }
