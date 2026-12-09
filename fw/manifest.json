@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 18,
+  "ver": 19,
   "file": "fw/panel.bin",
-  "note": "Wi-Fi'dan kendini gunceller; kumandaya Wi-Fi guncellemesi verir; ikinci ag (telefon paylasimi)"
+  "note": "Kumanda telefondan guncellenirken panel telsizi susar (panel acikken de guncelleme kesilmez)"
  },
  "kumanda": {
   "ver": 33,
