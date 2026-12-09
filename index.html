@@ -200,9 +200,12 @@ to{color:#1a0002;filter:none}}
     <div class="card">
       <label class="set">Wi-Fi adı <input type="text" id="wSsid" maxlength="32" placeholder="Ev modemi adı" autocomplete="off"></label>
       <label class="set">Wi-Fi şifresi <input type="password" id="wPass" maxlength="64" autocomplete="off"></label>
+      <label class="set">Telefon paylaşımı adı <input type="text" id="wSsid2" maxlength="32" placeholder="Sahada (hotspot)" autocomplete="off"></label>
+      <label class="set">Paylaşım şifresi <input type="password" id="wPass2" maxlength="64" autocomplete="off"></label>
       <label class="set">Kayıt anahtarı <input type="text" id="wKey" maxlength="32" placeholder="ThingSpeak Write API Key" autocomplete="off"></label>
       <div class="row"><button class="btn sm" id="wSave">Panele kaydet</button><button class="btn sm ghost" id="wOff">Wi-Fi'ı kapat</button></div>
-      <p class="note" id="wTxt">Panele bağlanınca durum görünür. Panel v17 ve kumanda C6 v45 gerekir (kumanda önce güncellenmeli).</p>
+      <p class="note" id="wTxt">Panele bağlanınca durum görünür.</p>
+      <p class="note">Şifreler yalnız panelde saklanır. Wi-Fi'a bağlıyken panel (v18+) ve kumanda (v46+) yeni yazılımı kendileri indirir (koruma kapalıyken).</p>
     </div>
     <h2>Yazılım güncelleme</h2>
     <div class="card">
@@ -256,8 +259,10 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.7.1';
-const NEWS=['Kumanda güncellenirken uygulama panele bağlantıyı geçici kapatır; telefonun Bluetooth\'u yalnız kumandayla konuşur, güncelleme kesilmez. Bitince panele kendiliğinden yeniden bağlanır.',
+const APP_VER='1.8.0';
+const NEWS=['Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
+            'Sahada kayıt için ikinci ağ: telefonun internet paylaşımı (Ayarlar > Wi-Fi ve bulut kaydı). Wi-Fi adı ve anahtar telefonda hatırlanır; şifreler yalnız panelde.',
+            'Kumanda güncellenirken uygulama panele bağlantıyı geçici kapatır; telefonun Bluetooth\'u yalnız kumandayla konuşur, güncelleme kesilmez. Bitince panele kendiliğinden yeniden bağlanır.',
             'Ayarlar > Wi-Fi ve bulut kaydı: panel ev Wi-Fi\'ına bağlanıp dakikada bir durumunu kayda yollar (panel v17). Önce kumanda C6 v45\'e güncellenmeli.',
             'Kumanda güncellenirken panelin Bluetooth bağlantısı kopsa da artık “BAĞLANTI KOPTU” alarmı çalmaz; panele yeniden bağlanma güncelleme bitince yapılır (güncelleme daha az kesilir).',
             'Gerçek saat: uygulama panele ya da kumandaya bağlanınca saati onlara verir. Panel (v13) saati kumandaya iletir; kumanda (C6 v38) Geçmiş’te olayların saatini ve tarihini gösterir.',
@@ -453,13 +458,16 @@ async function wifiSend(txt){
   if(!chCmd){$('wTxt').textContent='Önce panele bağlan';return;}
   await gatt(()=>chCmd.writeValue(new TextEncoder().encode(txt)));
 }
+$('wSsid').value=store.get('wSsid','');$('wSsid2').value=store.get('wSsid2','');$('wKey').value=store.get('wKey','');
 $('wSave').addEventListener('click',async()=>{
-  const ss=$('wSsid').value.trim(),pw=$('wPass').value,k=$('wKey').value.trim();
-  if(!ss&&!k){$('wTxt').textContent='Wi-Fi adı ya da kayıt anahtarı yaz';return;}
+  const ss=$('wSsid').value.trim(),pw=$('wPass').value,ss2=$('wSsid2').value.trim(),pw2=$('wPass2').value,k=$('wKey').value.trim();
+  if(!ss&&!ss2&&!k){$('wTxt').textContent='Wi-Fi adı ya da kayıt anahtarı yaz';return;}
   try{
     if(k)await wifiSend('TSKEY '+k);
-    if(ss)await wifiSend('WIFI '+ss+'\t'+pw);
-    $('wPass').value='';$('wTxt').textContent='Kaydedildi, panel bağlanıyor…';
+    if(ss&&pw)await wifiSend('WIFI '+ss+'\t'+pw);
+    if(ss2&&pw2)await wifiSend('WIFI2 '+ss2+'\t'+pw2);
+    store.set('wSsid',ss);store.set('wSsid2',ss2);store.set('wKey',k);
+    $('wPass').value='';$('wPass2').value='';$('wTxt').textContent='Kaydedildi, panel bağlanıyor…';
   }catch(e){$('wTxt').textContent='Gönderilemedi: '+(e&&e.message||e);}
 });
 $('wOff').addEventListener('click',async()=>{try{await wifiSend('WIFIOFF');$('wTxt').textContent='Wi-Fi kapatıldı';}catch(e){}});
