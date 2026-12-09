@@ -1,4 +1,7 @@
-// GUNCELLEME NOTU: Telefondan guncellemede uzun menzil alma modu kapanir (Bluetooth'a yer acilir)
+// GUNCELLEME NOTU: Telefondan (Bluetooth) guncelleme testi icin surum (icerik v49 ile ayni)
+// WAVEX Kumanda C6 v50 = v49 (10 Aralik): yalniz surum numarasi; v49'daki "guncellemede LR kapali" duzeltmesinin
+//   telefondan guncellemeyi kurtarip kurtarmadigini olcmek icin yuklenecek bir sonraki surum.
+// (v49 notu:) Telefondan guncellemede uzun menzil alma modu kapanir (Bluetooth'a yer acilir)
 // WAVEX Kumanda C6 v49 = v48 + (10 Aralik):
 //   1) Guncelleme basinda (telefondan ya da Wi-Fi'dan) telsiz uzun menzil (LR) alma modundan cikar, normal 11b/g/n'de
 //      kalir; bitince/olmazsa LR'ye doner. C6'da tek telsiz Bluetooth ile paylasiliyor; LR alma modu Bluetooth'tan
@@ -1590,7 +1593,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 49;
+const int FW_VER = 50;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
