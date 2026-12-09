@@ -259,7 +259,7 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.9';
+const APP_VER='1.8.10';
 const NEWS=['Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
             'Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
             'Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
@@ -344,6 +344,8 @@ function renderConn(){
 
 function render(){
   renderConn();
+  // v1.8.10: Ayarlar'daki panel dugmesi baglanti durumunu gostersin
+  {const b=$('btnConn2');if(b){b.textContent=connected?'Panele bağlı ✓':'Panele bağlan';b.classList.toggle('ghost',!!connected);}}
   const app=$('app');
   app.classList.remove('st-on','st-alarm');
   const sl=$('armSlide');
