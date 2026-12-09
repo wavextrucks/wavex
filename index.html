@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.4';
-const NEWS=['Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
+const APP_VER='1.8.5';
+const NEWS=['Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
+            'Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
             'Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
             'Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
             'Sahada kayıt için ikinci ağ: telefonun internet paylaşımı (Ayarlar > Wi-Fi ve bulut kaydı). Wi-Fi adı ve anahtar telefonda hatırlanır; şifreler yalnız panelde.',
@@ -709,7 +710,8 @@ async function otaFlash(which){
   }
   // v1.7.1: kumanda guncellenirken telefonun Bluetooth'u yalniz kumandayla konussun: panel baglantisi gecici kapatilir
   // (bitince kendiliginden yeniden baglanir; alarm calmaz). Iki baglanti ayni anda guncellemeyi kesiyordu.
-  if(which==='kumanda'&&dev&&dev.gatt&&dev.gatt.connected){try{dev.gatt.disconnect();}catch(x){}await new Promise(r=>setTimeout(r,800));}
+  // v1.8.5: once panele "sus" (panel v19+): panelin saniyede bir yolladigi mesajlar kumandanin Bluetooth guncellemesini kesiyordu
+  if(which==='kumanda'&&dev&&dev.gatt&&dev.gatt.connected){try{if(chCmd){await gatt(()=>chCmd.writeValue(new TextEncoder().encode('QUIET 600')));await new Promise(r=>setTimeout(r,1500));}}catch(x){}try{dev.gatt.disconnect();}catch(x){}await new Promise(r=>setTimeout(r,800));}
   try{
     pt.textContent='Yazılım indiriliyor…';
     const r=await fetch(e.file+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('dosya indirilemedi');
