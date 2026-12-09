@@ -256,8 +256,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.7.0';
-const NEWS=['Ayarlar > Wi-Fi ve bulut kaydı: panel ev Wi-Fi\'ına bağlanıp dakikada bir durumunu kayda yollar (panel v17). Önce kumanda C6 v45\'e güncellenmeli.',
+const APP_VER='1.7.1';
+const NEWS=['Kumanda güncellenirken uygulama panele bağlantıyı geçici kapatır; telefonun Bluetooth\'u yalnız kumandayla konuşur, güncelleme kesilmez. Bitince panele kendiliğinden yeniden bağlanır.',
+            'Ayarlar > Wi-Fi ve bulut kaydı: panel ev Wi-Fi\'ına bağlanıp dakikada bir durumunu kayda yollar (panel v17). Önce kumanda C6 v45\'e güncellenmeli.',
             'Kumanda güncellenirken panelin Bluetooth bağlantısı kopsa da artık “BAĞLANTI KOPTU” alarmı çalmaz; panele yeniden bağlanma güncelleme bitince yapılır (güncelleme daha az kesilir).',
             'Gerçek saat: uygulama panele ya da kumandaya bağlanınca saati onlara verir. Panel (v13) saati kumandaya iletir; kumanda (C6 v38) Geçmiş’te olayların saatini ve tarihini gösterir.',
             'Saatler 12 saat düzeninde gösterilir (örnek: 4:48 PM).',
@@ -671,6 +672,9 @@ async function otaFlash(which){
   if(!o||!e)return;
   if(which==='panel'&&S&&S.armed){$('uProgWrap').hidden=false;$('uProgTxt').textContent='Önce sistemi kapat: koruma açıkken panel güncellenmez.';return;}
   otaBusy=true;const pw=$('uProgWrap'),pb=$('uProg'),pt=$('uProgTxt');pw.hidden=false;pb.style.width='0';
+  // v1.7.1: kumanda guncellenirken telefonun Bluetooth'u yalniz kumandayla konussun: panel baglantisi gecici kapatilir
+  // (bitince kendiliginden yeniden baglanir; alarm calmaz). Iki baglanti ayni anda guncellemeyi kesiyordu.
+  if(which==='kumanda'&&dev&&dev.gatt&&dev.gatt.connected){try{dev.gatt.disconnect();}catch(x){}await new Promise(r=>setTimeout(r,800));}
   try{
     pt.textContent='Yazılım indiriliyor…';
     const r=await fetch(e.file+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('dosya indirilemedi');
