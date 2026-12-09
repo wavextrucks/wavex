@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 49,
+  "ver": 50,
   "file": "fw/kumandac6.bin",
-  "note": "Telefondan guncellemede uzun menzil alma modu kapanir (Bluetooth'a yer acilir)"
+  "note": "Telefondan (Bluetooth) guncelleme testi icin surum (icerik v49 ile ayni)"
  }
 }
