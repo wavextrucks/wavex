@@ -211,7 +211,7 @@ to{color:#1a0002;filter:none}}
     <div class="card">
       <div class="upd"><div><b>Panel</b><span id="uPanel">Panele bağlanınca kontrol edilir</span></div><button class="btn sm" id="uPanelBtn" hidden>Güncelle</button></div>
       <div class="upd"><div><b>Kumanda</b><span id="uKum">Kumandaya bağlanıp kontrol et</span></div><button class="btn sm ghost" id="uKumBtn">Bağlan</button></div>
-      <div id="uProgWrap" hidden><div class="prog"><i id="uProg"></i></div><p class="note" id="uProgTxt"></p></div>
+      <div id="uProgWrap" hidden><div class="prog"><i id="uProg"></i></div><p class="note" id="uProgTxt"></p><p class="note" id="uDbg" style="font-size:12px;opacity:.75"></p></div>
       <p class="note">Güncelleme bitene kadar ekran açık kalır: telefonu cihazın yakınında tut, uygulamadan çıkma, telefonla fotoğraf çekme. Yarıda kalırsa cihaz eski sürümle çalışmaya devam eder.</p>
     </div>
     <h2>Panel bağlantısı</h2>
@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.11';
-const NEWS=['Güncelleme sırasında telefonun ekranı artık açık kalır. Ekran kapanınca ya da uygulamadan çıkılınca telefon gönderimi durduruyordu (kumanda gelen her şeyi yazmıştı, veri telefondan gelmez olmuştu). Güncelleme bitene kadar uygulamadan çıkmayın.',
+const APP_VER='1.8.12';
+const NEWS=['Güncelleme sırasında ilerlemenin altında canlı durum satırı görünür (saat, son gönderim, bağlantı, ekran). Güncelleme yarıda kalırsa bu satırın ekran görüntüsü arızanın yerini gösterir.',
+            'Güncelleme sırasında telefonun ekranı artık açık kalır. Ekran kapanınca ya da uygulamadan çıkılınca telefon gönderimi durduruyordu (kumanda gelen her şeyi yazmıştı, veri telefondan gelmez olmuştu). Güncelleme bitene kadar uygulamadan çıkmayın.',
             'Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
             'Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
             'Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
@@ -648,7 +649,7 @@ async function getManifest(){
 async function otaOpen(server){
   const s=await server.getPrimaryService(OTA_SVC);
   const o={ctrl:await s.getCharacteristic(OTA_CTRL),data:await s.getCharacteristic(OTA_DATA),q:[],w:null,name:'',ver:0,mtu:23};
-  o.ctrl.addEventListener('characteristicvaluechanged',e=>{const t=new TextDecoder().decode(e.target.value);o.q.push(t);if(o.w){const f=o.w;o.w=null;f();}});
+  o.ctrl.addEventListener('characteristicvaluechanged',e=>{dbg.lastN=Date.now();const t=new TextDecoder().decode(e.target.value);o.q.push(t);if(o.w){const f=o.w;o.w=null;f();}});
   await gatt(()=>o.ctrl.startNotifications());
   await otaSend(o,'INFO');
   const info=await otaWait(o,t=>t.startsWith('INFO'),6000);
@@ -720,6 +721,15 @@ async function quietPanel(){
 // uygulama ise hata bile yazamadan %9'da donmus kaldi. Cozum: guncelleme boyunca ekran acik tutulur (Wake Lock),
 // ekran kapanir/uygulamadan cikilirsa sayilir ve sonuc yazisina eklenir.
 let wakeLk=null,otaHidden=0;
+// v1.8.12: canli durum satiri (ariza tespiti). Saat her saniye ilerler: saat donarsa uygulama donmustur;
+// saat ilerler de "son gonderim" buyurse telefonun Bluetooth yazmasi takilmistir; "baglanti koptu" yazarsa baglanti dusmustur.
+const dbg={t0:0,lastW:0,maxW:0,lastN:0,disc:0,frz:0,timer:null};
+const hms=t=>t?new Date(t).toTimeString().slice(0,8):'-';
+const ago=t=>t?((Date.now()-t)/1000).toFixed(1)+' sn önce':'yok';
+function dbgShow(){const el=$('uDbg');if(!el)return;
+  el.textContent=`saat ${hms(Date.now())} · son gönderim ${ago(dbg.lastW)} (en uzun ${(dbg.maxW/1000).toFixed(1)} sn) · son kumanda yanıtı ${ago(dbg.lastN)} · bağlantı ${dbg.disc?'KOPTU '+hms(dbg.disc):((kumDev&&kumDev.gatt&&kumDev.gatt.connected)?'var':'yok')} · ekran kapandı ${otaHidden} · donma ${dbg.frz} · ekran kilidi ${wakeLk?'açık':'yok'}`;}
+function dbgStart(){Object.assign(dbg,{t0:Date.now(),lastW:0,maxW:0,lastN:0,disc:0,frz:0});clearInterval(dbg.timer);dbg.timer=setInterval(()=>{dbgShow();if(!otaBusy){clearInterval(dbg.timer);dbg.timer=null;}},1000);dbgShow();}
+document.addEventListener('freeze',()=>{if(otaBusy)dbg.frz++;});
 async function keepAwake(on){
   try{
     if(on){if(!wakeLk&&navigator.wakeLock&&document.visibilityState==='visible'){wakeLk=await navigator.wakeLock.request('screen');wakeLk.addEventListener('release',()=>{wakeLk=null;});}}
@@ -733,7 +743,7 @@ async function otaFlash(which){
   if(!o||!e)return;
   if(which==='panel'&&S&&S.armed){$('uProgWrap').hidden=false;$('uProgTxt').textContent='Önce sistemi kapat: koruma açıkken panel güncellenmez.';return;}
   otaBusy=true;const pw=$('uProgWrap'),pb=$('uProg'),pt=$('uProgTxt');pw.hidden=false;pb.style.width='0';
-  otaHidden=0;await keepAwake(true);
+  otaHidden=0;dbgStart();await keepAwake(true);
   if(which==='kumanda'&&o.ver===45){
     try{const r=await fetch(e.file+'?t='+Date.now(),{cache:'no-store'});const bin=new Uint8Array(await r.arrayBuffer());await kumDiag(o,bin);}catch(x){$('uProgTxt').textContent='Tanı yapılamadı: '+(x&&x.message||x);}
     otaBusy=false;otaEndAt=Date.now();keepAwake(false);return;
@@ -766,7 +776,7 @@ async function otaFlash(which){
           else if(isKum&&x.message==='zaman aşımı'&&lostAck<40){lostAck++;acked=Math.max(acked,sent-4096);step='veri';}
           else throw x;}
       }
-      const part=bin.subarray(sent,Math.min(sent+chunk,bin.length));await wr(part);sent+=part.length;
+      const part=bin.subarray(sent,Math.min(sent+chunk,bin.length));const tw=Date.now();await wr(part);const dw=Date.now()-tw;dbg.lastW=Date.now();if(dw>dbg.maxW)dbg.maxW=dw;sent+=part.length;
       while(o.q.length&&o.q[0].startsWith('ACK')){acked=parseInt(o.q.shift().split(' ')[1])||acked;}
       const done=blind?sent:acked;const p=Math.round(done/bin.length*100);pb.style.width=p+'%';
       const sec=(Date.now()-t0)/1000,rate=done/Math.max(sec,1),rem=rate>0?Math.round((bin.length-done)/rate):0;
@@ -802,7 +812,7 @@ async function kumandaConnect(){
     kumDev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'WAVEX-Kumanda'}],optionalServices:[OTA_SVC]});
     $('uKum').textContent='Bağlanıyor…';
     const srv=await kumDev.gatt.connect();kumOta=await otaOpen(srv);
-    kumDev.addEventListener('gattserverdisconnected',()=>{kumOta=null;if(!otaBusy){$('uKumBtn').textContent='Bağlan';$('uKumBtn').classList.add('ghost');if(!/yüklendi/.test($('uKum').textContent))$('uKum').textContent='Kumanda bağlantısı kesildi';}});
+    kumDev.addEventListener('gattserverdisconnected',()=>{if(otaBusy)dbg.disc=Date.now();kumOta=null;if(!otaBusy){$('uKumBtn').textContent='Bağlan';$('uKumBtn').classList.add('ghost');if(!/yüklendi/.test($('uKum').textContent))$('uKum').textContent='Kumanda bağlantısı kesildi';}});
     await checkUpdate('kumanda');
   }catch(e){if(e&&e.name==='NotFoundError')return;$('uKum').textContent='Kumandaya bağlanılamadı ('+(e&&e.message||e)+')';}
 }
