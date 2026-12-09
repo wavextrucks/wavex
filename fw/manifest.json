@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 16,
+  "ver": 17,
   "file": "fw/panel.bin",
-  "note": "Gereksiz \"kumanda baglantisi koptu\" kayitlari kalkti"
+  "note": "Wi-Fi ile buluta kayit (dakikada bir durum + olaylar); kumanda C6 v45 ile birlikte"
  },
  "kumanda": {
   "ver": 33,
