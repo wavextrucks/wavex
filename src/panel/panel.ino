@@ -1,4 +1,10 @@
-// GUNCELLEME NOTU: Kumanda telefondan guncellenirken panel telsizi susar (panel acikken de guncelleme kesilmez)
+// GUNCELLEME NOTU: Kumandanin yeni surumunu uygulama soyler; kumanda Wi-Fi'dan kendini gunceller
+// WAVEX Panel v20 = v19 + (10 Aralik):
+//   1) "KUMVER <n>" (uygulama panele baglaninca yollar): GitHub'daki en yeni kumanda surumu. Panel bunu Wi-Fi'a
+//      bagliyken 10 sn'de bir kumandaya duyurur; kumanda (C6 v46+) Wi-Fi bilgisini ister ve kendini Wi-Fi'dan gunceller.
+//      Gerekce: panelin bos bellegi (~15 KB) surum listesini HTTPS ile indirmeye yetmiyor, duyuru hic yapilamiyordu.
+//   2) Surum listesi alinamazsa buluta "fwErr<kod>/<bos bellek>k" yazilir (once sessizce kayboluyordu).
+// (v19 notu:) Kumanda telefondan guncellenirken panel telsizi susar (panel acikken de guncelleme kesilmez)
 // WAVEX Panel v19 = v18 + SESSIZ MOD (10 Aralik):
 //   Kumanda (XIAO C6) tek telsizle hem Bluetooth hem panel mesajlarini dinler; panel acikken saniyede bir gelen
 //   uzun menzil (LR) mesajlari telefondan guncellemeyi kesiyordu (10 Aralik 00:47: %4'te / 61 KB'ta kesildi;
@@ -407,6 +413,7 @@ class CmdCb : public BLECharacteristicCallbacks {
     else if (s.startsWith("WIFI2 ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 4; }
     else if (s == "WIFIOFF") { wifiCfgPending = 3; }
     else if (s.startsWith("QUIET ")) { quietReq = s.substring(6).toInt(); }   // v19
+    else if (s.startsWith("KUMVER ")) { int v = s.substring(7).toInt(); if (v > 0 && v < 1000) kumLatest = (uint16_t)v; }   // v20
   }
 };
 
@@ -485,7 +492,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 19;
+const int FW_VER = 20;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -1104,10 +1111,14 @@ void fwCheck() {
   int code = -1;
   String body;
   if (http.begin(cl, url)) { code = http.GET(); if (code == 200) body = http.getString(); http.end(); }
-  if (code != 200) { Serial.printf("Surum listesi alinamadi: %d\n", code); return; }
+  if (code != 200) {
+    Serial.printf("Surum listesi alinamadi: %d (bos bellek %u)\n", code, ESP.getFreeHeap());
+    cloudAdd("fwErr" + String(code) + "/" + String(ESP.getFreeHeap() / 1024) + "k", false);   // v20
+    return;
+  }
   int pv = jsonVer(body, "panel");
   int kv = jsonVer(body, "kumandac6");
-  if (kv > 0) kumLatest = (uint16_t)kv;
+  if (kv > (int)kumLatest) kumLatest = (uint16_t)kv;   // v20: uygulamanin soyledigi daha yeniyse korunur
   Serial.printf("Surum listesi: panel v%d, kumanda C6 v%d\n", pv, kv);
   if (pv > FW_VER && !armed && !alarmActive && !otaActive && !wifiUpdating) {
     cloudAdd("upd(v" + String(pv) + ")", true);
