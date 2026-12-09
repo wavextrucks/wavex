@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.2';
-const NEWS=['Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
+const APP_VER='1.8.3';
+const NEWS=['Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
+            'Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
             'Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
             'Sahada kayıt için ikinci ağ: telefonun internet paylaşımı (Ayarlar > Wi-Fi ve bulut kaydı). Wi-Fi adı ve anahtar telefonda hatırlanır; şifreler yalnız panelde.',
             'Kumanda güncellenirken uygulama panele bağlantıyı geçici kapatır; telefonun Bluetooth\'u yalnız kumandayla konuşur, güncelleme kesilmez. Bitince panele kendiliğinden yeniden bağlanır.',
@@ -695,17 +696,30 @@ async function otaFlash(which){
     // v1.8.1: kumandaya parcalar onayli (yanitli) ve kucuk gider; C6 tek telsizde hizli yazmayi kaciriyordu
     const chunk=Math.max(20,Math.min(o.mtu-3,isKum?240:509));const t0=Date.now();
     const wr=(!isKum&&o.data.writeValueWithoutResponse)?(d=>gatt(()=>o.data.writeValueWithoutResponse(d))):(d=>gatt(()=>o.data.writeValue(d)));
+    // v1.8.3: kumanda C6 v45 ara onay (ACK) gondermiyor; ilk 8 KB'ta onay gelmezse 'kor mod': her parca yanitli yazmayla gider, ilerleme gidenle hesaplanir
+    let blind=false;
     while(sent<bin.length){
-      while(sent-acked>8192){const a=await otaWait(o,t=>t.startsWith('ACK'),30000);acked=parseInt(a.split(' ')[1])||acked;}
+      while(!blind&&sent-acked>8192){
+        try{const a=await otaWait(o,t=>t.startsWith('ACK'),acked>0?30000:4000);acked=parseInt(a.split(' ')[1])||acked;}
+        catch(x){if(isKum&&acked===0&&x.message==='zaman aşımı'){blind=true;step='kör';}else throw x;}
+      }
       const part=bin.subarray(sent,Math.min(sent+chunk,bin.length));await wr(part);sent+=part.length;
       while(o.q.length&&o.q[0].startsWith('ACK')){acked=parseInt(o.q.shift().split(' ')[1])||acked;}
-      const p=Math.round(acked/bin.length*100);pb.style.width=p+'%';
-      const sec=(Date.now()-t0)/1000,rate=acked/Math.max(sec,1),rem=rate>0?Math.round((bin.length-acked)/rate):0;
+      const done=blind?sent:acked;const p=Math.round(done/bin.length*100);pb.style.width=p+'%';
+      const sec=(Date.now()-t0)/1000,rate=done/Math.max(sec,1),rem=rate>0?Math.round((bin.length-done)/rate):0;
       pt.textContent=`Yükleniyor %${p}`+(rem?` · yaklaşık ${rem<60?rem+' sn':Math.round(rem/60)+' dk'} kaldı`:'');
     }
-    while(acked<bin.length){const a=await otaWait(o,t=>t.startsWith('ACK'),20000);acked=parseInt(a.split(' ')[1])||acked;}
+    if(!blind){while(acked<bin.length){const a=await otaWait(o,t=>t.startsWith('ACK'),20000);acked=parseInt(a.split(' ')[1])||acked;}}
+    else await new Promise(r=>setTimeout(r,3000));
     pb.style.width='100%';pt.textContent='Doğrulanıyor…';
-    await otaSend(o,'END');await otaWait(o,t=>t==='DONE',20000);
+    await otaSend(o,'END');
+    if(blind){
+      try{await otaWait(o,t=>t==='DONE',30000);}
+      catch(x){if(x.message!=='zaman aşımı')throw x;
+        step='bitti';pt.textContent='Gönderim bitti. Kumanda yeniden başladıysa yeni sürüm yüklenmiştir: 1 dakika sonra Bağlan’a basıp sürüme bakın.';
+        kumOta=null;try{kumDev&&kumDev.gatt.disconnect()}catch(y){}$('uKum').textContent='Sürümü kontrol için Bağlan';$('uKumBtn').textContent='Bağlan';$('uKumBtn').classList.add('ghost');
+        otaBusy=false;otaEndAt=Date.now();return;}
+    }else await otaWait(o,t=>t==='DONE',20000);
     step='bitti';
     pt.textContent=`Tamam! ${which==='panel'?'Panel':'Kumanda'} v${e.ver} yüklendi, yeniden başlıyor.`;
     if(which==='kumanda'){kumOta=null;try{kumDev&&kumDev.gatt.disconnect()}catch(x){}$('uKum').textContent=`v${e.ver} yüklendi`;$('uKumBtn').textContent='Bağlan';$('uKumBtn').classList.add('ghost');}
