@@ -1,4 +1,12 @@
-// GUNCELLEME NOTU: Wi-Fi'dan kendini gunceller; kumandaya Wi-Fi guncellemesi verir; ikinci ag (telefon paylasimi)
+// GUNCELLEME NOTU: Kumanda telefondan guncellenirken panel telsizi susar (panel acikken de guncelleme kesilmez)
+// WAVEX Panel v19 = v18 + SESSIZ MOD (10 Aralik):
+//   Kumanda (XIAO C6) tek telsizle hem Bluetooth hem panel mesajlarini dinler; panel acikken saniyede bir gelen
+//   uzun menzil (LR) mesajlari telefondan guncellemeyi kesiyordu (10 Aralik 00:47: %4'te / 61 KB'ta kesildi;
+//   panel kapaliyken gecer). Uygulama kumandayi guncellemeden once panele "QUIET <sn>" gonderir: panel KORUMA
+//   KAPALIYKEN bu sure boyunca kumandaya hicbir sey yollamaz (durum, saat, surum duyurusu, kanal).
+//   Biter: kumanda yeniden baslayip ilk nabzini yollayinca (komuttan en az 20 sn sonra), "QUIET 0" ile,
+//   koruma acilinca ya da en gec 10 dk sonra. Buluta "quiet" / "quietEnd" olayi yazilir.
+// (v18 notu:) Wi-Fi'dan kendini gunceller; kumandaya Wi-Fi guncellemesi verir; ikinci ag (telefon paylasimi)
 // WAVEX Panel v18 = v17 + SAHAYA HAZIRLIK (9 Aralik):
 //   1) WI-FI'DAN GUNCELLEME: Wi-Fi'a bagliyken yarim saatte bir GitHub'daki surum listesine bakar. Panel icin yeni
 //      surum varsa ve KORUMA KAPALIYSA kendini indirip kurar (telefon gerekmez). Kumanda icin yeni surum varsa bunu
@@ -249,6 +257,10 @@ volatile int cloudLastCode = 0;      // son gonderimin HTTP cevabi (200 = tamam)
 
 // Bluetooth'tan gelen komut
 volatile int bleCmd = -1;          // -1 yok, 0 kapat, 1 kur, 2 sustur
+volatile int quietReq = -1;        // v19: "QUIET <sn>" (0 = bitir)
+unsigned long quietStart = 0, quietUntil = 0;   // v19: sessiz mod (0 = kapali)
+bool quietOn() { return quietUntil != 0 && (long)(quietUntil - millis()) > 0 && !armed; }
+void cloudAdd(const String &add, bool urgent);
 bool bleConnected = false;
 BLECharacteristic *chSt = nullptr, *chEv = nullptr, *chPl = nullptr;
 String plate = "";
@@ -328,6 +340,7 @@ void sendMsg(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
   m.b = b;
   m.id = id;
   m.sig = sigOf(type, a, b, id);
+  if (quietOn()) return;   // v19: kumanda telefondan guncelleniyor
   esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
 }
 
@@ -393,6 +406,7 @@ class CmdCb : public BLECharacteristicCallbacks {
     else if (s.startsWith("TSKEY ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 2; }
     else if (s.startsWith("WIFI2 ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 4; }
     else if (s == "WIFIOFF") { wifiCfgPending = 3; }
+    else if (s.startsWith("QUIET ")) { quietReq = s.substring(6).toInt(); }   // v19
   }
 };
 
@@ -471,7 +485,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 18;
+const int FW_VER = 19;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -873,6 +887,21 @@ void handleCommand() {
       sendMsg(T_ACK, r, 0, id);
     }
   }
+  if (quietReq >= 0) {   // v19
+    int q = quietReq;
+    quietReq = -1;
+    if (q > 0 && !armed) {
+      quietStart = millis();
+      quietUntil = quietStart + (unsigned long)min(q, 600) * 1000UL;
+      if (quietUntil == 0) quietUntil = 1;
+      Serial.printf("SESSIZ: kumanda guncelleniyor, %d sn panel telsizi susar\n", min(q, 600));
+      cloudAdd("quiet", false);
+    } else if (q == 0 && quietUntil) {
+      quietUntil = 0;
+      cloudAdd("quietEnd", false);
+    }
+  }
+  if (quietUntil && !quietOn()) { quietUntil = 0; cloudAdd("quietEnd", false); }
   if (bleCmd >= 0) {
     int c = bleCmd;
     bleCmd = -1;
@@ -898,6 +927,11 @@ void handleKumanda() {
     kBat = b;
     kRssi = (int8_t)r;
     kLastHello = millis();
+    if (quietUntil && millis() - quietStart > 20000UL) {   // v19: kumanda yeniden basladi, sessiz mod biter
+      quietUntil = 0;
+      cloudAdd("quietEnd", false);
+      Serial.println("SESSIZ: kumanda nabzi geldi, panel telsizi yeniden acik");
+    }
     noInterrupts();
     uint8_t mvc = helloMvCode;
     uint16_t sq = helloSeqIn;
