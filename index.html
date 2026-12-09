@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.0';
-const NEWS=['Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
+const APP_VER='1.8.1';
+const NEWS=['Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
+            'Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
             'Sahada kayıt için ikinci ağ: telefonun internet paylaşımı (Ayarlar > Wi-Fi ve bulut kaydı). Wi-Fi adı ve anahtar telefonda hatırlanır; şifreler yalnız panelde.',
             'Kumanda güncellenirken uygulama panele bağlantıyı geçici kapatır; telefonun Bluetooth\'u yalnız kumandayla konuşur, güncelleme kesilmez. Bitince panele kendiliğinden yeniden bağlanır.',
             'Ayarlar > Wi-Fi ve bulut kaydı: panel ev Wi-Fi\'ına bağlanıp dakikada bir durumunu kayda yollar (panel v17). Önce kumanda C6 v45\'e güncellenmeli.',
@@ -631,7 +632,7 @@ async function panelOtaTry(){
 }
 let manifest=null, panelOta=null, kumOta=null, kumDev=null, otaBusy=false, otaEndAt=0;
 async function getManifest(){
-  if(manifest)return manifest;
+  // v1.8.1: liste her seferinde yeniden alinir (uygulama acik kalinca eski liste kullaniliyordu)
   try{const r=await fetch('fw/manifest.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;manifest=await r.json();}
   catch(e){manifest=null;}
   return manifest;
@@ -688,11 +689,13 @@ async function otaFlash(which){
     const r=await fetch(e.file+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('dosya indirilemedi');
     const bin=new Uint8Array(await r.arrayBuffer());
     pt.textContent='Cihaz hazırlanıyor…';o.q.length=0;
-    await otaSend(o,'BEGIN '+bin.length);await otaWait(o,t=>t==='OK',15000);
-    const chunk=Math.max(20,Math.min(o.mtu-3,509));let sent=0,acked=0;const t0=Date.now();
-    const wr=o.data.writeValueWithoutResponse?(d=>gatt(()=>o.data.writeValueWithoutResponse(d))):(d=>gatt(()=>o.data.writeValue(d)));
+    await otaSend(o,'BEGIN '+bin.length);await otaWait(o,t=>t==='OK',15000);await new Promise(r=>setTimeout(r,500));
+    const isKum=which==='kumanda';
+    // v1.8.1: kumandaya parcalar onayli (yanitli) ve kucuk gider; C6 tek telsizde hizli yazmayi kaciriyordu
+    const chunk=Math.max(20,Math.min(o.mtu-3,isKum?240:509));let sent=0,acked=0;const t0=Date.now();
+    const wr=(!isKum&&o.data.writeValueWithoutResponse)?(d=>gatt(()=>o.data.writeValueWithoutResponse(d))):(d=>gatt(()=>o.data.writeValue(d)));
     while(sent<bin.length){
-      while(sent-acked>8192){const a=await otaWait(o,t=>t.startsWith('ACK'),20000);acked=parseInt(a.split(' ')[1])||acked;}
+      while(sent-acked>8192){const a=await otaWait(o,t=>t.startsWith('ACK'),30000);acked=parseInt(a.split(' ')[1])||acked;}
       const part=bin.subarray(sent,Math.min(sent+chunk,bin.length));await wr(part);sent+=part.length;
       while(o.q.length&&o.q[0].startsWith('ACK')){acked=parseInt(o.q.shift().split(' ')[1])||acked;}
       const p=Math.round(acked/bin.length*100);pb.style.width=p+'%';
