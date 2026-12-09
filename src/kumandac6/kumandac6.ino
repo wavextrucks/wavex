@@ -1,4 +1,13 @@
-// GUNCELLEME NOTU: Sarj kendiliginden durur (yeni TP5000 3,6 V): USB'YI CIKAR uyarisi kalkti, dolunca DOLU %100
+// GUNCELLEME NOTU: Telefondan guncellemede uzun menzil alma modu kapanir (Bluetooth'a yer acilir)
+// WAVEX Kumanda C6 v49 = v48 + (10 Aralik):
+//   1) Guncelleme basinda (telefondan ya da Wi-Fi'dan) telsiz uzun menzil (LR) alma modundan cikar, normal 11b/g/n'de
+//      kalir; bitince/olmazsa LR'ye doner. C6'da tek telsiz Bluetooth ile paylasiliyor; LR alma modu Bluetooth'tan
+//      zaman caliyor olabilir (LR'den once v38'de telefondan guncelleme ilk denemede bitiyordu; 10 Aralik'ta panel
+//      susturulsa bile 416 KB'ta kesildi). Wi-Fi'dan guncellemede de modeme baglanmayi kolaylastirir.
+//   2) Ekran: panel sesi kesildiginde (panel susturuldu ya da kumanda yeni guncellendi) "PANEL GUNCELLENIYOR" yerine
+//      "GUNCELLEME / Panel bekleniyor" yazar.
+//   (Koruma acikken panel birden susarsa zaten ALARM caliyor; alarm sessiz modda da calar. Degismedi.)
+// (v48 notu:) Sarj kendiliginden durur (yeni TP5000 3,6 V): USB'YI CIKAR uyarisi kalkti, dolunca DOLU %100
 // WAVEX Kumanda C6 v48 = v47 + YENI SARJ KARTI (9-10 Aralik):
 //   Kumanda yeniden toplandi; yeni TP5000 3,6 V (LiFePO4) ayarinda, sarji kendisi bitirir (pilsiz olcum 3,55-3,65 V).
 //   1) "USB'YI CIKAR" uyarisi ve 10 sn'de bir bip KALKTI. Yalniz olculen gerilim 3,80 V'u gecerse (yanlis/bozuk sarj
@@ -1581,7 +1590,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 48;
+const int FW_VER = 49;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1711,12 +1720,15 @@ void radioPause() {
   if (radioPaused) return;
   radioPaused = true;
   // v47: panel mesaj alicisi KAPATILMAZ (v45'te kapatiliyordu; telefondan guncelleme bozuldu)
+  // v49: guncellemede uzun menzil (LR) alma modu kapanir; telsiz Bluetooth'a daha cok zaman ayirir
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
   Serial.println("Guncelleme: kumanda nabzi ve panel mesajlari durduruldu");
 }
 
 void radioResume() {
   if (!radioPaused) return;
   radioPaused = false;
+  radioLongRange();   // v49: uzun menzil geri
   esp_now_register_recv_cb(onRecv);
   radioResumedAt = millis();
   Serial.println("Panel telsizi yeniden acildi");
@@ -2085,9 +2097,9 @@ void drawLinkLost() {
     return;
   }
   if (lostKind == 3) {
-    centerText("PANEL", 2, 2);
-    centerText("GUNCELLENIYOR", 24, 1);
-    centerText("Bekleyin", 40, 1);
+    centerText("GUNCELLEME", 4, 2);
+    centerText("Panel bekleniyor", 30, 1);
+    centerText("Bekleyin", 44, 1);
   } else if (lostKind == 1) {
     centerText("PANEL", 2, 2);
     centerText("KAPANDI", 20, 2);
