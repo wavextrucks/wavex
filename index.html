@@ -259,8 +259,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.8';
-const NEWS=['Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
+const APP_VER='1.8.9';
+const NEWS=['Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
+            'Kumanda telefondan güncellenirken uygulama önce panele “sus” der (panel v19+): panel açıkken de güncelleme kesilmez. Kumanda yeniden başlayınca panel kendiliğinden konuşmaya döner.',
             'Kumanda C6 v45 güncellemede ara onay göndermiyordu: uygulama artık onay beklemeden, her parçayı kumandanın Bluetooth onayıyla sırayla gönderir.',
             'Kumanda güncellemesi daha sakin gönderilir: her parça kumanda onayladıktan sonra gider (biraz daha yavaş, kesilmez). Güncelleme listesi her denemede yeniden alınır.',
             'Wi-Fi\'a bağlıyken panel ve kumanda yeni yazılımı kendileri indirir (panel v18, kumanda C6 v46; koruma kapalıyken). Telefonla güncelleme gerekmez.',
@@ -566,6 +567,8 @@ async function linkUp(){
   stopDemo();connected=true;lastEvCount=-1;
   applyStatus(await gatt(()=>st.readValue()));
   await plateSync(s);
+  // v1.8.9: kumandanin en yeni surumunu panele soyle (panel v20+ bunu kumandaya duyurur, kumanda Wi-Fi'dan guncellenir)
+  try{const m=await getManifest();if(m&&m.kumandac6&&m.kumandac6.ver)await gatt(()=>chCmd.writeValue(new TextEncoder().encode('KUMVER '+m.kumandac6.ver)));}catch(x){}
   panelSrv=srv;await panelOtaTry();
 }
 async function readEvents(){
