@@ -1,4 +1,17 @@
-// GUNCELLEME NOTU: Wi-Fi ile buluta kayit (dakikada bir durum + olaylar); kumanda C6 v45 ile birlikte
+// GUNCELLEME NOTU: Wi-Fi'dan kendini gunceller; kumandaya Wi-Fi guncellemesi verir; ikinci ag (telefon paylasimi)
+// WAVEX Panel v18 = v17 + SAHAYA HAZIRLIK (9 Aralik):
+//   1) WI-FI'DAN GUNCELLEME: Wi-Fi'a bagliyken yarim saatte bir GitHub'daki surum listesine bakar. Panel icin yeni
+//      surum varsa ve KORUMA KAPALIYSA kendini indirip kurar (telefon gerekmez). Kumanda icin yeni surum varsa bunu
+//      10 sn'de bir kumandaya duyurur (T_FWV); kumanda (C6 v46+) isterse Wi-Fi bilgisini verir (T_WREQ -> T_WCFG),
+//      kumanda kendini Wi-Fi'dan gunceller.
+//   2) IKI AG: ev modemi + telefon internet paylasimi (sahada). Uygulamadan "WIFI2 <ad>\t<sifre>".
+//   3) KANAL DUYURUSU: panel modemin kanalina gecmeden once kumandaya yeni kanali 4 kez duyurur (T_CHG); kumanda
+//      (v46+) aninda gecer, aramaya gerek kalmaz. Wi-Fi kopunca panel kanal DEGISTIRMEZ.
+//   4) BAGLANTI: once kisa bir tarama (~1,5 sn) yapar, bilinen ag varsa dogrudan o kanala baglanir. Ag yoksa
+//      baglanmaya ugrasmaz (eskiden 20 sn kanal atlayip kumandayi dusuruyordu). Kopunca 1 dk'da bir, 10 dk sonra
+//      3 dk'da bir tarar.
+//   5) Buluta ek olaylar: wifi(kanal), wifiLost, upd(surum), updFail, heap (bos bellek, 10 dk'da bir).
+// (v17 notu:) Wi-Fi ile buluta kayit (dakikada bir durum + olaylar); kumanda C6 v45 ile birlikte
 // WAVEX Panel v17 = v16 + BULUT KAYDI (gelistirme icin; urunde ayni kod GSM ile calisacak):
 //   - Uygulamadan (Ayarlar > Wi-Fi ve kayit) ev Wi-Fi adi/sifresi ve ThingSpeak yazma anahtari girilir, panel hafizasina
 //     yazilir (GitHub'a/koda HICBIR sifre yazilmaz). Bluetooth komutlari: "WIFI <ad>\t<sifre>", "TSKEY <anahtar>", "WIFIOFF".
@@ -109,7 +122,17 @@ const uint8_t CHANNEL = 1;
 const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 const char* SECRET = "wavex-k1";
 
-enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5, T_TIME = 6, T_TZ = 7 };
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5, T_TIME = 6, T_TZ = 7,
+       T_FWV = 8, T_WREQ = 9, T_WCFG = 10, T_CHG = 11 };   // v18
+
+// v18: uzun mesaj (kumandaya Wi-Fi bilgisi). sig = imza(metin)
+struct __attribute__((packed)) MsgL {
+  uint32_t magic;
+  uint8_t type;
+  uint8_t len;
+  char txt[100];
+  uint16_t sig;
+};
 
 struct __attribute__((packed)) Msg {
   uint32_t magic;
@@ -206,6 +229,7 @@ volatile uint16_t cmdId = 0;
 volatile bool silencePending = false;
 volatile uint16_t silenceId = 0;
 volatile bool helloPending = false;
+volatile bool wreqPending = false;     // v18: kumanda Wi-Fi bilgisi istedi
 volatile uint8_t helloBat = 255;
 volatile uint8_t helloMvCode = 0;    // v17: kumanda pil mV = 2500 + 5*kod (0 = bilinmiyor)
 volatile uint16_t helloSeqIn = 0;
@@ -217,6 +241,9 @@ Preferences prefs;
 volatile int wifiCfgPending = 0;     // 1 WIFI, 2 TSKEY, 3 WIFIOFF
 String wifiCfgNew = "";
 String wSsid = "", wPass = "", tsKey = "";
+String wSsid2 = "", wPass2 = "";      // v18: ikinci ag (telefon paylasimi)
+int curNet = 0;                       // bagli ag: 1 ev, 2 telefon
+volatile uint16_t kumLatest = 0;      // GitHub'daki en yeni kumanda C6 surumu (0 = bilinmiyor)
 volatile uint8_t wifiState = 0;      // 0 kapali/ayar yok, 1 baglaniyor, 2 bagli, 3 baglanamadi (bekliyor)
 volatile int cloudLastCode = 0;      // son gonderimin HTTP cevabi (200 = tamam)
 
@@ -305,10 +332,11 @@ void sendMsg(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
 }
 
 extern bool otaActive;
+extern volatile bool wifiUpdating;
 
 void sendStatus() {
   uint8_t flags = (beamOk ? 1 : 0) | (alarmActive ? 2 : 0) | ((hiza & 7) << 2) | ((alarmId && alarmSilenced) ? 32 : 0) |
-                  (otaActive ? 64 : 0);
+                  ((otaActive || wifiUpdating) ? 64 : 0);
   sendMsg(T_STATUS, armed ? 1 : 0, flags, alarmId);
   lastStatus = millis();
 }
@@ -326,6 +354,8 @@ void storeMsg(const uint8_t *data, int len, int rssi) {
   } else if (m.type == T_SILENCE) {
     silenceId = m.id;
     silencePending = true;
+  } else if (m.type == T_WREQ) {
+    wreqPending = true;
   } else if (m.type == T_HELLO) {
     helloBat = m.a;
     helloMvCode = m.b;
@@ -361,6 +391,7 @@ class CmdCb : public BLECharacteristicCallbacks {
     else if (s == "SILENCE") bleCmd = 2;
     else if (s.startsWith("WIFI ")) { wifiCfgNew = s.substring(5); wifiCfgPending = 1; }
     else if (s.startsWith("TSKEY ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 2; }
+    else if (s.startsWith("WIFI2 ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 4; }
     else if (s == "WIFIOFF") { wifiCfgPending = 3; }
   }
 };
@@ -440,7 +471,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 17;
+const int FW_VER = 18;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -496,6 +527,7 @@ BLECharacteristic *otaCtrl = nullptr;
 volatile int otaReq = 0;            // 1 BEGIN, 2 END, 3 ABORT, 4 INFO
 volatile uint32_t otaReqSize = 0;
 bool otaActive = false;
+volatile bool wifiUpdating = false;   // v18: Wi-Fi'dan kendini guncelliyor (Bluetooth OTA'dan ayri)
 uint32_t otaSize = 0, otaWritten = 0, otaLastAck = 0;
 unsigned long otaLastData = 0;
 
@@ -893,7 +925,7 @@ void handleKumanda() {
 }
 
 void handleLed() {
-  if (otaActive) { digitalWrite(LED_PIN, (millis() % 100) < 50 ? HIGH : LOW); return; }
+  if (otaActive || wifiUpdating) { digitalWrite(LED_PIN, (millis() % 100) < 50 ? HIGH : LOW); return; }
   if (alarmActive) digitalWrite(LED_PIN, (millis() % 200) < 100 ? HIGH : LOW);
   else if (armed) {
     // Polis lambasi ritmi: 3 x (0,1 sn yanik + 0,1 sn sonuk) + 0,5 sn ara = 1,1 sn tur
@@ -927,44 +959,60 @@ void peerLongRange() {
   Serial.printf("ESP-NOW uzun menzil (LR 250 kbps): %s\n", e == ESP_OK ? "acik" : "HATA");
 }
 
-// ================= v17: WI-FI + BULUT KAYDI (ThingSpeak) =================
+// ================= v17/v18: WI-FI + BULUT KAYDI + WI-FI'DAN GUNCELLEME =================
 #include <HTTPClient.h>
-const unsigned long WIFI_TRY_MS = 20000;      // bu surede baglanamazsa vazgec
-const unsigned long WIFI_RETRY_MS = 600000;   // 10 dk sonra yeniden dene
+#include <HTTPUpdate.h>
+#include <WiFiClientSecure.h>
 const unsigned long CLOUD_MS = 60000;         // dakikada bir durum
 const unsigned long CLOUD_MIN_MS = 16000;     // ThingSpeak ucretsiz: en az 15 sn ara
+const unsigned long FW_CHECK_MS = 1800000;    // yarim saatte bir surum kontrolu
+const char *FW_BASE = "https://wavextrucks.github.io/wavex/";
 volatile bool wifiRestart = false;
+
+uint16_t sigTxt(const char *t, int n) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < n; i++) { h ^= (uint8_t)t[i]; h *= 16777619u; }
+  for (int i = 0; SECRET[i]; i++) { h ^= (uint8_t)SECRET[i]; h *= 16777619u; }
+  return (uint16_t)(h & 0xFFFF);
+}
+
+void cloudAdd(const String &add, bool urgent) {
+  if (cloudMtx) xSemaphoreTake(cloudMtx, portMAX_DELAY);
+  if (cloudEv.length() < 200) { if (cloudEv.length()) cloudEv += " "; cloudEv += add; }
+  if (urgent) cloudUrgent = true;
+  if (cloudMtx) xSemaphoreGive(cloudMtx);
+}
 
 void handleWifiCfg() {
   if (!wifiCfgPending) return;
   int k = wifiCfgPending;
   String v = wifiCfgNew;
   wifiCfgPending = 0;
-  if (k == 1) {
+  if (k == 1 || k == 4) {
     int tab = v.indexOf('\t');
-    wSsid = tab >= 0 ? v.substring(0, tab) : v;
-    wPass = tab >= 0 ? v.substring(tab + 1) : "";
-    prefs.putString("wssid", wSsid);
-    prefs.putString("wpass", wPass);
-    Serial.printf("Wi-Fi ayari kaydedildi: %s\n", wSsid.c_str());
+    String ss = tab >= 0 ? v.substring(0, tab) : v;
+    String pw = tab >= 0 ? v.substring(tab + 1) : "";
+    if (k == 1) { wSsid = ss; wPass = pw; prefs.putString("wssid", wSsid); prefs.putString("wpass", wPass); }
+    else { wSsid2 = ss; wPass2 = pw; prefs.putString("wssid2", wSsid2); prefs.putString("wpass2", wPass2); }
+    Serial.printf("Wi-Fi ayari kaydedildi (ag %d): %s\n", k == 1 ? 1 : 2, ss.c_str());
   } else if (k == 2) {
     v.trim();
     tsKey = v;
     prefs.putString("tskey", tsKey);
     Serial.println("Bulut anahtari kaydedildi");
   } else if (k == 3) {
-    wSsid = ""; wPass = "";
+    wSsid = ""; wPass = ""; wSsid2 = ""; wPass2 = "";
     prefs.putString("wssid", ""); prefs.putString("wpass", "");
+    prefs.putString("wssid2", ""); prefs.putString("wpass2", "");
     Serial.println("Wi-Fi kapatildi");
   }
   wifiRestart = true;
   bleUpdate(true);
 }
 
-void wifiStop() {
-  WiFi.disconnect(false, false);
-  delay(50);
-  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);   // kumandanin bildigi kanala don
+// Kumandaya yeni kanali duyur (kumanda v46+ aninda gecer)
+void announceChannel(uint8_t ch) {
+  for (int i = 0; i < 4; i++) { sendMsg(T_CHG, ch, 0, (uint16_t)millis()); delay(60); }
 }
 
 void cloudSend() {
@@ -1002,54 +1050,157 @@ void cloudSend() {
   Serial.printf("Bulut: %d\n", code);
 }
 
+int jsonVer(const String &j, const char *key) {
+  int k = j.indexOf(String("\"") + key + "\"");
+  if (k < 0) return 0;
+  int v = j.indexOf("\"ver\"", k);
+  if (v < 0) return 0;
+  int c = j.indexOf(':', v);
+  if (c < 0) return 0;
+  return j.substring(c + 1).toInt();
+}
+
+// GitHub'daki surum listesi. Panel icin yeni surum varsa (koruma kapaliyken) kendini gunceller.
+void fwCheck() {
+  WiFiClientSecure cl;
+  cl.setInsecure();
+  HTTPClient http;
+  http.setTimeout(10000);
+  String url = String(FW_BASE) + "fw/manifest.json?t=" + String(millis());
+  int code = -1;
+  String body;
+  if (http.begin(cl, url)) { code = http.GET(); if (code == 200) body = http.getString(); http.end(); }
+  if (code != 200) { Serial.printf("Surum listesi alinamadi: %d\n", code); return; }
+  int pv = jsonVer(body, "panel");
+  int kv = jsonVer(body, "kumandac6");
+  if (kv > 0) kumLatest = (uint16_t)kv;
+  Serial.printf("Surum listesi: panel v%d, kumanda C6 v%d\n", pv, kv);
+  if (pv > FW_VER && !armed && !alarmActive && !otaActive && !wifiUpdating) {
+    cloudAdd("upd(v" + String(pv) + ")", true);
+    cloudSend();
+    Serial.printf("Panel kendini guncelliyor: v%d -> v%d (bos bellek %u)\n", FW_VER, pv, ESP.getFreeHeap());
+    wifiUpdating = true;                            // isik hizli yanip soner, kumandaya "guncelleniyor" gider
+    WiFiClientSecure c2;
+    c2.setInsecure();
+    httpUpdate.rebootOnUpdate(false);
+    t_httpUpdate_return r = httpUpdate.update(c2, String(FW_BASE) + "fw/panel.bin");
+    if (r == HTTP_UPDATE_OK) {
+      if (timeOk) { prefs.putULong("ep", (uint32_t)time(nullptr)); prefs.putInt("tz", tzMin); }
+      Serial.println("Panel guncellendi, yeniden basliyor");
+      delay(500);
+      ESP.restart();
+    }
+    wifiUpdating = false;
+    Serial.printf("Panel guncellemesi olmadi: %s\n", httpUpdate.getLastErrorString().c_str());
+    cloudAdd("updFail", true);
+  }
+}
+
+// Kumanda Wi-Fi bilgisi istedi: bagli oldugumuz agi ver (kumanda ayni kanalda baglanir)
+void sendWifiToKumanda() {
+  if (wifiState != 2) return;
+  String ss = curNet == 2 ? wSsid2 : wSsid;
+  String pw = curNet == 2 ? wPass2 : wPass;
+  String t = ss + "\t" + pw;
+  if (t.length() > sizeof(MsgL::txt)) return;
+  MsgL m = {};
+  m.magic = MAGIC;
+  m.type = T_WCFG;
+  m.len = t.length();
+  memcpy(m.txt, t.c_str(), m.len);
+  m.sig = sigTxt(m.txt, m.len);
+  for (int i = 0; i < 3; i++) { esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m)); delay(40); }
+  Serial.println("Kumandaya Wi-Fi bilgisi verildi");
+}
+
+// Bilinen agi ara (kisa tarama, ~1,5 sn). Bulursa 1/2 ve kanali dondurur.
+int findNet(int &ch, uint8_t *bssid) {
+  int n = WiFi.scanNetworks(false, false, false, 110);
+  int best = 0, bestR = -200;
+  for (int i = 0; i < n; i++) {
+    String id = WiFi.SSID(i);
+    int r = WiFi.RSSI(i);
+    int which = 0;
+    if (wSsid.length() && id == wSsid) which = 1;
+    else if (wSsid2.length() && id == wSsid2) which = 2;
+    if (which && r > bestR) { best = which; bestR = r; ch = WiFi.channel(i); memcpy(bssid, WiFi.BSSID(i), 6); }
+  }
+  WiFi.scanDelete();
+  return best;
+}
+
+uint8_t radioChannel() {
+  uint8_t p = 0; wifi_second_chan_t s2;
+  esp_wifi_get_channel(&p, &s2);
+  return p;
+}
+
 // Ayri gorev (cekirdek 0): ana dongu (isin olcumu, alarm) hic beklemez
 void netTask(void *) {
-  unsigned long tryStart = 0, lastFail = 0, lastCloud = 0;
-  bool everFailed = false;
+  unsigned long lastScan = 0, lostAt = 0, lastCloud = 0, lastFw = 0, lastFwv = 0, lastHeap = 0;
+  bool everConn = false;
   vTaskDelay(pdMS_TO_TICKS(5000));
   for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(500));
+    vTaskDelay(pdMS_TO_TICKS(250));
     if (otaActive) continue;
+    unsigned long now = millis();
     if (wifiRestart) {
       wifiRestart = false;
-      if (wifiState) wifiStop();
-      wifiState = 0; everFailed = false;
+      if (wifiState == 2 || wifiState == 1) { WiFi.disconnect(false, false); }
+      wifiState = 0; lastScan = 0;
     }
-    if (!wSsid.length()) { if (wifiState) { wifiStop(); wifiState = 0; } continue; }
-    unsigned long now = millis();
-    if (wifiState == 0 || (wifiState == 3 && now - lastFail >= WIFI_RETRY_MS)) {
-      Serial.printf("Wi-Fi'a baglaniyor: %s\n", wSsid.c_str());
-      WiFi.begin(wSsid.c_str(), wPass.c_str());
-      wifiState = 1; tryStart = now;
-      continue;
-    }
-    if (wifiState == 1) {
-      if (WiFi.status() == WL_CONNECTED) {
-        wifiState = 2;
-        Serial.printf("Wi-Fi bagli, kanal %d, IP %s\n", WiFi.channel(), WiFi.localIP().toString().c_str());
-        radioLongRange();
-        lastCloud = 0;
-      } else if (now - tryStart > WIFI_TRY_MS) {
-        Serial.println("Wi-Fi baglanamadi, 10 dk sonra yeniden");
-        wifiStop();
-        wifiState = 3; lastFail = now; everFailed = true;
-      }
-      continue;
-    }
+    if (wreqPending) { wreqPending = false; sendWifiToKumanda(); }
+    if (!wSsid.length() && !wSsid2.length()) { if (wifiState) { WiFi.disconnect(false, false); wifiState = 0; } continue; }
+
     if (wifiState == 2) {
       if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("Wi-Fi koptu");
-        wifiStop();
-        wifiState = 3; lastFail = now;
+        Serial.println("Wi-Fi koptu (kanal degismez)");
+        wifiState = 3; lostAt = now; lastScan = now;
+        cloudAdd("wifiLost", false);
         continue;
       }
-      if (!tsKey.length()) continue;
-      bool due = lastCloud == 0 || now - lastCloud >= CLOUD_MS || (cloudUrgent && now - lastCloud >= CLOUD_MIN_MS);
-      if (due) { lastCloud = now; cloudSend(); }
+      if (tsKey.length()) {
+        bool due = lastCloud == 0 || now - lastCloud >= CLOUD_MS || (cloudUrgent && now - lastCloud >= CLOUD_MIN_MS);
+        if (due) { lastCloud = now; cloudSend(); }
+      }
+      if (lastFw == 0 || now - lastFw >= FW_CHECK_MS) { lastFw = now; fwCheck(); }
+      if (kumLatest && now - lastFwv >= 10000) { lastFwv = now; sendMsg(T_FWV, 1, 0, kumLatest); }
+      if (now - lastHeap >= 600000) { lastHeap = now; cloudAdd("heap" + String(ESP.getFreeHeap() / 1024) + "k", false); }
+      continue;
+    }
+
+    // Bagli degil: tara (once hemen; kopunca ilk 10 dk 1 dk'da bir, sonra 3 dk'da bir)
+    unsigned long every = (wifiState == 3 && now - lostAt > 600000) ? 180000 : 60000;
+    if (lastScan != 0 && now - lastScan < every) continue;
+    lastScan = now;
+    int ch = 0; uint8_t bssid[6];
+    uint8_t myCh = radioChannel();
+    int which = findNet(ch, bssid);
+    esp_wifi_set_channel(myCh, WIFI_SECOND_CHAN_NONE);    // tarama sonrasi eski kanala don
+    if (!which) { wifiState = 3; if (!everConn) lostAt = now; continue; }
+    if (ch != myCh) { announceChannel(ch); Serial.printf("Kanal %d -> %d (kumandaya duyuruldu)\n", myCh, ch); }
+    String ss = which == 2 ? wSsid2 : wSsid;
+    String pw = which == 2 ? wPass2 : wPass;
+    Serial.printf("Wi-Fi'a baglaniyor: %s (kanal %d)\n", ss.c_str(), ch);
+    wifiState = 1;
+    WiFi.begin(ss.c_str(), pw.c_str(), ch, bssid);
+    unsigned long t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 12000) vTaskDelay(pdMS_TO_TICKS(200));
+    if (WiFi.status() == WL_CONNECTED) {
+      wifiState = 2; curNet = which; everConn = true;
+      radioLongRange();
+      lastCloud = 0;
+      Serial.printf("Wi-Fi bagli: %s, kanal %d, IP %s\n", ss.c_str(), WiFi.channel(), WiFi.localIP().toString().c_str());
+      cloudAdd("wifi(" + String(which == 2 ? "tel" : "ev") + ",k" + String(WiFi.channel()) + ")", false);
+    } else {
+      Serial.println("Wi-Fi baglanamadi");
+      WiFi.disconnect(false, false);
+      wifiState = 3; lostAt = now;
+      // kanal yeni kanalda kalir; kumanda zaten oraya gecti
     }
   }
 }
-// ================= v17 SONU =================
+// ================= v17/v18 SONU =================
 
 void setup() {
   cloudMtx = xSemaphoreCreateMutex();
@@ -1112,6 +1263,8 @@ void setup() {
   wSsid = prefs.getString("wssid", "");
   wPass = prefs.getString("wpass", "");
   tsKey = prefs.getString("tskey", "");
+  wSsid2 = prefs.getString("wssid2", "");
+  wPass2 = prefs.getString("wpass2", "");
   WiFi.setAutoReconnect(false);   // kendimiz yonetiriz: kopunca kanal atlamasin
   WiFi.persistent(false);
   if (!cloudMtx) cloudMtx = xSemaphoreCreateMutex();
