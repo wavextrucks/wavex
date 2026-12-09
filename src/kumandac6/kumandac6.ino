@@ -1,4 +1,13 @@
-// GUNCELLEME NOTU: Panel Wi-Fi'a baglaninca kanali kendisi bulur; nabizda pil voltaji (bulut kaydi icin)
+// GUNCELLEME NOTU: Bundan sonra Wi-Fi'dan kendini gunceller (telefon gerekmez); pil yuzdesi alt siniri
+// WAVEX Kumanda C6 v46 = v45 + SAHAYA HAZIRLIK (9 Aralik):
+//   1) WI-FI'DAN GUNCELLEME: panel (v18+) Wi-Fi'a bagliyken GitHub'daki en yeni kumanda surumunu duyurur (T_FWV).
+//      Daha yeniyse ve koruma KAPALI, alarm yok, pil %25 ustu (ya da sarjda) ise kumanda panelden Wi-Fi bilgisini ister
+//      (T_WREQ -> T_WCFG), modeme baglanip yeni yazilimi kendisi indirir ve kurar. Telefon gerekmez.
+//      Olmazsa yarim saat sonra yeniden dener; eski surumle calismaya devam eder.
+//   2) KANAL DUYURUSU (T_CHG): panel kanal degistirmeden once haber verir, kumanda aninda gecer.
+//   3) PIL ALT SINIRI: pilde (sarjda degil) olculen gerilim 3,10 V altindaysa yuzde en fazla %10 gosterilir
+//      (9 Aralik: ekran %41 derken pil bitti, %3'e atladi).
+// (v45 notu:) Panel Wi-Fi'a baglaninca kanali kendisi bulur; nabizda pil voltaji (bulut kaydi icin)
 //   3) SESSIZ GUNCELLEME: guncelleme baslayinca kumanda yalniz guncellemeyle ugrasir (pil, buzzer, isik, panel mesajlari durur).
 // (v45 ilk derlemesi hataliydi: kanal degiskenleri setup()'tan sonra tanimliydi, kumandaya eski v44 dosyasi gitti. Duzeltildi.)
 // WAVEX Kumanda C6 v45 = v44 +
@@ -381,7 +390,21 @@ const uint8_t CHANNEL = 1;
 const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 const char* SECRET = "wavex-k1";      // panel ile ayni olmali
 
-enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5, T_TIME = 6, T_TZ = 7 };
+enum { T_STATUS = 1, T_CMD = 2, T_ACK = 3, T_HELLO = 4, T_SILENCE = 5, T_TIME = 6, T_TZ = 7,
+       T_FWV = 8, T_WREQ = 9, T_WCFG = 10, T_CHG = 11 };   // v46
+
+// v46: uzun mesaj (panelden Wi-Fi bilgisi)
+struct __attribute__((packed)) MsgL {
+  uint32_t magic;
+  uint8_t type;
+  uint8_t len;
+  char txt[100];
+  uint16_t sig;
+};
+volatile bool fwvPending = false, chgPending = false, wcfgPending = false;
+volatile uint16_t fwvVer = 0;
+volatile uint8_t chgCh = 0;
+char wcfgTxt[101];
 
 struct __attribute__((packed)) Msg {
   uint32_t magic;
@@ -513,6 +536,7 @@ int inaFails = 0;
 unsigned long lastInaTry = 0;
 float socPct = -1;                 // pil yuzdesi (ondalikli); -1 = henuz bilinmiyor
 int kbatState = 0, kbatMv = 0, kbatShown = -1, savedPct = -100;
+int lowCount = 0;                    // v46: 3,10 V alti sayaci
 float kbatMa = 0, kbatMaAvg = 0;
 bool kbatCharging = false, kbatFull = false;
 int chgRaw = -1, chgCount = 0, chgState = 0;   // 0 pilde, 1 sarjda, 2 doldu
@@ -749,7 +773,24 @@ uint16_t sigOf(uint8_t type, uint8_t a, uint8_t b, uint16_t id) {
   return (uint16_t)(h & 0xFFFF);
 }
 
+uint16_t sigTxt(const char *t, int n) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < n; i++) { h ^= (uint8_t)t[i]; h *= 16777619u; }
+  for (int i = 0; SECRET[i]; i++) { h ^= (uint8_t)SECRET[i]; h *= 16777619u; }
+  return (uint16_t)(h & 0xFFFF);
+}
+
 void storeMsg(const uint8_t *data, int len, int rssi) {
+  if (len == (int)sizeof(MsgL)) {       // v46: panelden Wi-Fi bilgisi
+    MsgL l;
+    memcpy(&l, data, sizeof(MsgL));
+    if (l.magic != MAGIC || l.type != T_WCFG || l.len > sizeof(l.txt)) return;
+    if (l.sig != sigTxt(l.txt, l.len)) return;
+    memcpy(wcfgTxt, l.txt, l.len);
+    wcfgTxt[l.len] = 0;
+    wcfgPending = true;
+    return;
+  }
   if (len != (int)sizeof(Msg)) return;
   Msg m;
   memcpy(&m, data, sizeof(Msg));
@@ -774,6 +815,12 @@ void storeMsg(const uint8_t *data, int len, int rssi) {
   } else if (m.type == T_TZ) {
     rxTz = (int)m.id - 1000;
     rxTzPending = true;
+  } else if (m.type == T_FWV) {
+    fwvVer = m.id;
+    fwvPending = true;
+  } else if (m.type == T_CHG) {
+    chgCh = m.a;
+    chgPending = true;
   }
 }
 
@@ -1313,6 +1360,10 @@ void handleOwnBattery() {
   if (!kbatCharging && !kbatFull && !otaActive && kbatMv > 1000 && kbatMv < KBAT_EMPTY_MV) emptyCount++;
   else emptyCount = 0;
   if (emptyCount >= 60 && socPct > 3) socPct = 3;
+  // v46: pilde 3,10 V alti = bitmeye yakin; yuzde %10'u gecmez (30 sn surerse)
+  if (!kbatCharging && !kbatFull && !otaActive && kbatMv > 1000 && kbatMv < 3100) lowCount++;
+  else lowCount = 0;
+  if (lowCount >= 60 && socPct > 10) socPct = 10;
   if (socPct < 0) socPct = 0;
   if (socPct > 100) socPct = 100;
   kbatShown = (int)(socPct + 0.5f);
@@ -1494,7 +1545,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 45;
+const int FW_VER = 46;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -2184,6 +2235,97 @@ void handleChannel() {
   setRadioCh(next);
 }
 
+// ---- v46: Wi-Fi'dan kendini guncelleme ----
+#include <HTTPUpdate.h>
+#include <WiFiClientSecure.h>
+const unsigned long WUPD_RETRY_MS = 1800000;   // olmazsa yarim saat sonra
+unsigned long wupdLastTry = 0, wreqAt = 0;
+unsigned long wupdDrawAt = 0;
+
+void wupdProgress(int cur, int total) {
+  otaSize = total;
+  otaWritten = cur;
+  if (oledOk && millis() - wupdDrawAt > 500) {
+    wupdDrawAt = millis();
+    oled.clearDisplay();
+    drawOta();
+    show();
+  }
+}
+
+void doWifiUpdate() {
+  String t = String(wcfgTxt);
+  int tab = t.indexOf('\t');
+  if (tab < 0) return;
+  String ss = t.substring(0, tab), pw = t.substring(tab + 1);
+  Serial.printf("Wi-Fi'dan guncelleme: v%d -> v%u, ag %s\n", FW_VER, fwvVer, ss.c_str());
+  radioPause();
+  otaActive = true;            // ekran "GUNCELLENIYOR", bip/uyari yok
+  otaSize = 1; otaWritten = 0;
+  wupdProgress(0, 1);
+  WiFi.begin(ss.c_str(), pw.c_str());
+  unsigned long t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(200);
+  if (WiFi.status() == WL_CONNECTED) {
+    WiFiClientSecure c;
+    c.setInsecure();
+    httpUpdate.rebootOnUpdate(false);
+    httpUpdate.onProgress(wupdProgress);
+    t_httpUpdate_return r = httpUpdate.update(c, "https://wavextrucks.github.io/wavex/fw/kumandac6.bin");
+    if (r == HTTP_UPDATE_OK) {
+      Serial.println("Wi-Fi guncellemesi tamam, yeniden basliyor");
+      saveUptimeForRestart();
+      delay(500);
+      ESP.restart();
+    }
+    Serial.printf("Wi-Fi guncellemesi olmadi: %s\n", httpUpdate.getLastErrorString().c_str());
+  } else {
+    Serial.println("Wi-Fi'a baglanamadi");
+  }
+  WiFi.disconnect(false, false);
+  delay(100);
+  setRadioCh(savedCh);
+  otaActive = false;
+  radioResume();
+  showMsg("GUNCELLEME", "SONRA");
+}
+
+void handleWifiUpdate() {
+  unsigned long now = millis();
+  if (chgPending) {
+    chgPending = false;
+    uint8_t c = chgCh;
+    if (c >= 1 && c <= 13 && c != curCh) {
+      setRadioCh(c);
+      savedCh = c;
+      prefs.putUChar("ch", c);
+      Serial.printf("Panel kanal degistirdi: %d\n", c);
+    }
+  }
+  if (fwvPending) {
+    fwvPending = false;
+    bool batOk = kbatCharging || kbatFull || kbatShown >= 25 || !inaOk;
+    if (fwvVer > FW_VER && !panelArmed && !alarming && !waitingCmd && batOk &&
+        (wupdLastTry == 0 || now - wupdLastTry >= WUPD_RETRY_MS)) {
+      wupdLastTry = now;
+      wreqAt = now;
+      wcfgPending = false;
+      for (int i = 0; i < 3; i++) {
+        Msg m;
+        m.magic = MAGIC; m.type = T_WREQ; m.a = 0; m.b = 0; m.id = (uint16_t)FW_VER;
+        m.sig = sigOf(m.type, m.a, m.b, m.id);
+        esp_now_send(BCAST, (const uint8_t *)&m, sizeof(m));
+        delay(30);
+      }
+      Serial.printf("Yeni surum v%u var: panelden Wi-Fi bilgisi istendi\n", fwvVer);
+    }
+  }
+  if (wcfgPending) {
+    wcfgPending = false;
+    if (wreqAt && now - wreqAt < 15000) { wreqAt = 0; doWifiUpdate(); }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   // Harici U.FL anten: once anten anahtarini ac, sonra harici antene gec
@@ -2273,6 +2415,7 @@ void loop() {
   // ekran saniyede bir yalniz ilerlemeyi gosterir. (Kullanici istegi, 9 Aralik.)
   if (otaActive) { handleOta(); buzUpdate(); handleDisplay(); return; }
   handleChannel();
+  handleWifiUpdate();
   handleRadio();
   handleButton();
   handleCmd();
