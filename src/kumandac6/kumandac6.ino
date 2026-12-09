@@ -1,4 +1,4 @@
-// GUNCELLEME NOTU: Telefondan guncelleme durursa sebebi kumanda ekraninda yazar (ariza tespiti)
+// GUNCELLEME NOTU: Telefondan (Bluetooth) guncelleme testi icin surum (icerik v51 ile ayni)
 // WAVEX Kumanda C6 v51 = v50 + (10 Aralik): telefondan (Bluetooth) guncelleme durursa kumanda ekraninda 60 sn
 //   "GUNCELLEME DURDU" ve sebebi (iptal / tampon tasti / yazma hatasi / dogrulama / zaman asimi) ile
 //   alinan ve yazilan KB gorunur; hafizaya da yazilir ("otaWhy"). Bluetooth guncellemesi neden yarida kaliyor,
@@ -1597,7 +1597,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 51;
+const int FW_VER = 52;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
