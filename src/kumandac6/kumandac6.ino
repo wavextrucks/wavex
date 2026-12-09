@@ -1,4 +1,11 @@
-// GUNCELLEME NOTU: Bundan sonra Wi-Fi'dan kendini gunceller (telefon gerekmez); pil yuzdesi alt siniri
+// GUNCELLEME NOTU: Telefondan (Bluetooth) guncelleme yeniden saglam; Wi-Fi'dan kendini gunceller
+// WAVEX Kumanda C6 v47 = v46 + TELEFONDAN GUNCELLEME DUZELTMESI (9 Aralik):
+//   v45'te eklenen "sessiz guncelleme" (guncellemede loop'un yalniz guncellemeyle ugrasmasi + panel mesaj alicisinin
+//   kapatilmasi) telefondan gelen yazilimi flasha yazdirmiyordu: veri Bluetooth'tan geliyor, kumanda ara onay
+//   gondermiyor, ekran GUNCELLENIYOR'a gecmiyordu (v45 -> v46 hic yuklenemedi, kumanda USB ile yuklendi).
+//   v44'teki kanitlanmis davranisa donuldu: guncellemede loop tam calisir (her islev otaActive'i kendisi kontrol eder),
+//   panel mesaj alicisi acik kalir, yalniz nabiz durur.
+// (v46 notu:) Bundan sonra Wi-Fi'dan kendini gunceller (telefon gerekmez); pil yuzdesi alt siniri
 // WAVEX Kumanda C6 v46 = v45 + SAHAYA HAZIRLIK (9 Aralik):
 //   1) WI-FI'DAN GUNCELLEME: panel (v18+) Wi-Fi'a bagliyken GitHub'daki en yeni kumanda surumunu duyurur (T_FWV).
 //      Daha yeniyse ve koruma KAPALI, alarm yok, pil %25 ustu (ya da sarjda) ise kumanda panelden Wi-Fi bilgisini ister
@@ -1545,7 +1552,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 46;
+const int FW_VER = 47;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1674,7 +1681,7 @@ void radioPause() {
   // v43: telsiz KAPATILMAZ (esp_wifi_stop C6'da Bluetooth guncellemesini bozuyordu); yalniz nabiz gonderimi durur
   if (radioPaused) return;
   radioPaused = true;
-  esp_now_unregister_recv_cb();   // v45: guncellemede panel mesajlari islenmez (telsiz acik kalir)
+  // v47: panel mesaj alicisi KAPATILMAZ (v45'te kapatiliyordu; telefondan guncelleme bozuldu)
   Serial.println("Guncelleme: kumanda nabzi ve panel mesajlari durduruldu");
 }
 
@@ -2305,7 +2312,7 @@ void handleWifiUpdate() {
   if (fwvPending) {
     fwvPending = false;
     bool batOk = kbatCharging || kbatFull || kbatShown >= 25 || !inaOk;
-    if (fwvVer > FW_VER && !panelArmed && !alarming && !waitingCmd && batOk &&
+    if (fwvVer > FW_VER && !otaActive && !panelArmed && !alarming && !waitingCmd && batOk &&
         (wupdLastTry == 0 || now - wupdLastTry >= WUPD_RETRY_MS)) {
       wupdLastTry = now;
       wreqAt = now;
@@ -2322,7 +2329,7 @@ void handleWifiUpdate() {
   }
   if (wcfgPending) {
     wcfgPending = false;
-    if (wreqAt && now - wreqAt < 15000) { wreqAt = 0; doWifiUpdate(); }
+    if (wreqAt && now - wreqAt < 15000 && !otaActive) { wreqAt = 0; doWifiUpdate(); }
   }
 }
 
@@ -2413,7 +2420,7 @@ void setup() {
 void loop() {
   // v45: GUNCELLEMEDE YALNIZ GUNCELLEME: pil olcumu, buzzer, isik, kanal arama, panel mesajlari durur;
   // ekran saniyede bir yalniz ilerlemeyi gosterir. (Kullanici istegi, 9 Aralik.)
-  if (otaActive) { handleOta(); buzUpdate(); handleDisplay(); return; }
+  // v47: v45'teki 'guncellemede yalniz guncelleme' kisa yolu kaldirildi (telefondan guncellemeyi bozuyordu)
   handleChannel();
   handleWifiUpdate();
   handleRadio();
