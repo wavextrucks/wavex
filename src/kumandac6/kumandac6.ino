@@ -1,4 +1,8 @@
-// GUNCELLEME NOTU: Telefondan (Bluetooth) guncelleme testi icin surum (icerik v49 ile ayni)
+// GUNCELLEME NOTU: Telefondan guncelleme durursa sebebi kumanda ekraninda yazar (ariza tespiti)
+// WAVEX Kumanda C6 v51 = v50 + (10 Aralik): telefondan (Bluetooth) guncelleme durursa kumanda ekraninda 60 sn
+//   "GUNCELLEME DURDU" ve sebebi (iptal / tampon tasti / yazma hatasi / dogrulama / zaman asimi) ile
+//   alinan ve yazilan KB gorunur; hafizaya da yazilir ("otaWhy"). Bluetooth guncellemesi neden yarida kaliyor,
+//   kesin olcmek icin. (v50 notu: Bluetooth guncelleme testi icin surum.)
 // WAVEX Kumanda C6 v50 = v49 (10 Aralik): yalniz surum numarasi; v49'daki "guncellemede LR kapali" duzeltmesinin
 //   telefondan guncellemeyi kurtarip kurtarmadigini olcmek icin yuklenecek bir sonraki surum.
 // (v49 notu:) Telefondan guncellemede uzun menzil alma modu kapanir (Bluetooth'a yer acilir)
@@ -1593,7 +1597,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 50;
+const int FW_VER = 51;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -1623,6 +1627,7 @@ const int OTA_BUF = 16384;
 uint8_t otaBuf[OTA_BUF];
 volatile int obHead = 0, obTail = 0;
 volatile bool obOverflow = false;
+volatile uint32_t otaRxBytes = 0;   // v51: Bluetooth'tan gelen toplam bayt
 portMUX_TYPE obMux = portMUX_INITIALIZER_UNLOCKED;
 
 void otaNotify(const String &s) {
@@ -1662,6 +1667,7 @@ class OtaDataCb : public BLECharacteristicCallbacks {
       obHead = nx;
     }
     portEXIT_CRITICAL(&obMux);
+    otaRxBytes += n;   // v51
     otaLastData = millis();
   }
 };
@@ -1738,10 +1744,17 @@ void radioResume() {
 }
 
 void otaStop(const char *why) {
+  bool was = otaActive;
   if (otaActive) Update.abort();
   otaActive = false;
   radioResume();
   Serial.printf("Guncelleme durdu: %s\n", why);
+  if (was) {   // v51: sebep ekranda ve hafizada
+    String d = String(why) + " " + String(otaRxBytes / 1024) + "/" + String(otaWritten / 1024) + "KB";
+    prefs.putString("otaWhy", d);
+    showMsg("DURDU", d.c_str());
+    msgUntil = millis() + 60000UL;
+  }
 }
 
 int otaPercent() { return otaSize ? (int)((uint64_t)otaWritten * 100 / otaSize) : 0; }
@@ -1766,6 +1779,7 @@ void handleOta() {
       otaSize = otaReqSize;
       otaWritten = 0;
       otaLastAck = 0;
+      otaRxBytes = 0;   // v51
       if (otaSize > 0 && Update.begin(otaSize)) {
         otaActive = true;
         radioPause();
