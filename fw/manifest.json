@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 46,
+  "ver": 47,
   "file": "fw/kumandac6.bin",
-  "note": "Bundan sonra Wi-Fi'dan kendini gunceller (telefon gerekmez); pil yuzdesi alt siniri"
+  "note": "Telefondan (Bluetooth) guncelleme yeniden saglam; Wi-Fi'dan kendini gunceller"
  }
 }
