@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 17,
+  "ver": 18,
   "file": "fw/panel.bin",
-  "note": "Wi-Fi ile buluta kayit (dakikada bir durum + olaylar); kumanda C6 v45 ile birlikte"
+  "note": "Wi-Fi'dan kendini gunceller; kumandaya Wi-Fi guncellemesi verir; ikinci ag (telefon paylasimi)"
  },
  "kumanda": {
   "ver": 33,
