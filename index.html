@@ -204,6 +204,7 @@ to{color:#1a0002;filter:none}}
       <label class="set">Paylaşım şifresi <input type="password" id="wPass2" maxlength="64" autocomplete="off"></label>
       <label class="set">Kayıt anahtarı <input type="text" id="wKey" maxlength="32" placeholder="ThingSpeak Write API Key" autocomplete="off"></label>
       <div class="row"><button class="btn sm" id="wSave">Panele kaydet</button><button class="btn sm ghost" id="wOff">Wi-Fi'ı kapat</button></div>
+      <div class="row"><button class="btn sm ghost" id="wNow">Wi-Fi'a yeniden bağlan</button></div>
       <p class="note" id="wTxt">Panele bağlanınca durum görünür.</p>
       <p class="note">Şifreler yalnız panelde saklanır. Wi-Fi'a bağlıyken panel (v18+) ve kumanda (v46+) yeni yazılımı kendileri indirir (koruma kapalıyken).</p>
     </div>
@@ -259,8 +260,9 @@ to{color:#1a0002;filter:none}}
 const SVC='b6a10001-5e7d-4a6f-9c2e-57415645584e',CH_ST='b6a10002-5e7d-4a6f-9c2e-57415645584e',
       CH_EV='b6a10003-5e7d-4a6f-9c2e-57415645584e',CH_CMD='b6a10004-5e7d-4a6f-9c2e-57415645584e',CH_PL='b6a10005-5e7d-4a6f-9c2e-57415645584e';
 const OTA_SVC='b6a10010-5e7d-4a6f-9c2e-57415645584e',OTA_CTRL='b6a10011-5e7d-4a6f-9c2e-57415645584e',OTA_DATA='b6a10012-5e7d-4a6f-9c2e-57415645584e';
-const APP_VER='1.8.13';
-const NEWS=['Kumanda (XIAO C6) artık yalnız Wi-Fi’dan güncellenir: “Panele bağlan”a basmanız yeter, kumanda yeni yazılımı birkaç dakikada kendisi indirir. Ev Wi-Fi’ı yoksa önce telefonun internet paylaşımını açın. (Ölçüm: kumandanın Bluetooth’u uzun aktarımda susuyor; Wi-Fi yolu 3/3 başarılı.) Panel telefondan güncellenmeye devam eder.',
+const APP_VER='1.8.14';
+const NEWS=['Ayarlar > Wi-Fi: “Wi-Fi’a yeniden bağlan” butonu. Panel kayıtlı ağları (ev modemi, telefon paylaşımı) hemen arar ve bağlanır (panel v21+). Wi-Fi koparsa panel artık 30 sn’de bir arar.',
+            'Kumanda (XIAO C6) artık yalnız Wi-Fi’dan güncellenir: “Panele bağlan”a basmanız yeter, kumanda yeni yazılımı birkaç dakikada kendisi indirir. Ev Wi-Fi’ı yoksa önce telefonun internet paylaşımını açın. (Ölçüm: kumandanın Bluetooth’u uzun aktarımda susuyor; Wi-Fi yolu 3/3 başarılı.) Panel telefondan güncellenmeye devam eder.',
             'Güncelleme sırasında ilerlemenin altında canlı durum satırı görünür (saat, son gönderim, bağlantı, ekran). Güncelleme yarıda kalırsa bu satırın ekran görüntüsü arızanın yerini gösterir.',
             'Güncelleme sırasında telefonun ekranı artık açık kalır. Ekran kapanınca ya da uygulamadan çıkılınca telefon gönderimi durduruyordu (kumanda gelen her şeyi yazmıştı, veri telefondan gelmez olmuştu). Güncelleme bitene kadar uygulamadan çıkmayın.',
             'Panele bağlanınca uygulama kumandanın en yeni sürümünü panele söyler (panel v20+). Panel Wi-Fi’a (ev ya da telefon paylaşımı) bağlıysa kumanda yeni yazılımı Wi-Fi’dan kendisi indirir; koruma kapalı ve pil %25 üstü olmalı.',
@@ -480,6 +482,8 @@ $('wSave').addEventListener('click',async()=>{
   }catch(e){$('wTxt').textContent='Gönderilemedi: '+(e&&e.message||e);}
 });
 $('wOff').addEventListener('click',async()=>{try{await wifiSend('WIFIOFF');$('wTxt').textContent='Wi-Fi kapatıldı';}catch(e){}});
+// v1.8.14: panel (v21+) kayitli aglari hemen arar; ag bilgileri degismez
+$('wNow').addEventListener('click',async()=>{if(!chCmd){$('wTxt').textContent='Önce panele bağlan';return;}try{await wifiSend('WIFINOW');$('wTxt').textContent='Panel kayıtlı ağları arıyor, 15 sn içinde bağlanır…';}catch(e){$('wTxt').textContent='Gönderilemedi: '+(e&&e.message||e)+' (önce Panele bağlan)';}});
 
 /* ---------- alarm ---------- */
 function beep(){
