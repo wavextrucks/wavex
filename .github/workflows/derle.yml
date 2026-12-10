@@ -19,13 +19,17 @@ jobs:
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@3.3.12
-          arduino-cli lib install "Adafruit SSD1306" "Adafruit GFX Library" "Adafruit BusIO"
+          # 10 Aralik 2026: kutuphane surumleri SABITLENDI (yillar sonra yeni surum derlemeyi bozmasin).
+          # Bunlar 10 Aralik'ta basariyla derlenen surumler. Degistirmeden once mutlaka test edin.
+          arduino-cli lib install "Adafruit SSD1306@2.5.18" "Adafruit GFX Library@2.0.0" "Adafruit BusIO@1.17.4"
       - name: Derle
         run: |
           mkdir -p fw
           for d in panel kumanda; do
             arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir build/$d src/$d
             cp build/$d/$d.ino.bin fw/$d.bin
+            # 10 Aralik: bos (yeni) karta tek seferde yuklemek icin TAM goruntu (0x0 adresine). Telefon/Wi-Fi OTA bunu kullanmaz.
+            mkdir -p fw/full && (cp build/$d/$d.ino.merged.bin fw/full/$d.merged.bin || echo "$d: merged yok")
           done
       - name: Derle (yeni kumanda, XIAO ESP32-C6)
         # Hata verirse panel ve eski kumanda yine kaydedilir
@@ -33,6 +37,7 @@ jobs:
         run: |
           arduino-cli compile --fqbn esp32:esp32:esp32c6:PartitionScheme=min_spiffs,CDCOnBoot=cdc --output-dir build/kumandac6 src/kumandac6
           cp build/kumandac6/kumandac6.ino.bin fw/kumandac6.bin
+          mkdir -p fw/full && (cp build/kumandac6/kumandac6.ino.merged.bin fw/full/kumandac6.merged.bin || echo "kumandac6: merged yok")
       - name: Surum listesini yaz
         run: python3 .github/manifest.py
       - name: Kaydet
