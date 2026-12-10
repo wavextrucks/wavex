@@ -1,4 +1,10 @@
-// GUNCELLEME NOTU: Kumandanin yeni surumunu uygulama soyler; kumanda Wi-Fi'dan kendini gunceller
+// GUNCELLEME NOTU: Uygulamada "Wi-Fi'a yeniden baglan" butonu; Wi-Fi koptuktan sonra daha sik arar
+// WAVEX Panel v21 = v20 + (10 Aralik, kullanici istegi: "Wi-Fi'a tekrar baglan ozelligi olmali, 10 dk uzun"):
+//   1) "WIFINOW" (uygulamadaki "Wi-Fi'a yeniden baglan" butonu): kayitli aglari (ev + telefon paylasimi) HEMEN arar
+//      ve en gucluye baglanir. Kayitli ag bilgileri degismez.
+//   2) Wi-Fi yokken arama araligi: ilk 10 dk 30 sn'de bir (eskiden 1 dk), sonra 2 dk'da bir (eskiden 3 dk).
+//      Her arama ~1,5 sn; panel aradan sonra kendi kanalina doner (kumanda baglantisi etkilenmez).
+// (v20 notu:) Kumandanin yeni surumunu uygulama soyler; kumanda Wi-Fi'dan kendini gunceller
 // WAVEX Panel v20 = v19 + (10 Aralik):
 //   1) "KUMVER <n>" (uygulama panele baglaninca yollar): GitHub'daki en yeni kumanda surumu. Panel bunu Wi-Fi'a
 //      bagliyken 10 sn'de bir kumandaya duyurur; kumanda (C6 v46+) Wi-Fi bilgisini ister ve kendini Wi-Fi'dan gunceller.
@@ -252,7 +258,7 @@ volatile int helloRssi = 0;
 Preferences prefs;
 
 // v17: Wi-Fi / bulut ayarlari (Bluetooth'tan gelir, loop'ta hafizaya yazilir)
-volatile int wifiCfgPending = 0;     // 1 WIFI, 2 TSKEY, 3 WIFIOFF
+volatile int wifiCfgPending = 0;     // 1 WIFI, 2 TSKEY, 3 WIFIOFF, 4 WIFI2, 5 WIFINOW (v21)
 String wifiCfgNew = "";
 String wSsid = "", wPass = "", tsKey = "";
 String wSsid2 = "", wPass2 = "";      // v18: ikinci ag (telefon paylasimi)
@@ -412,6 +418,7 @@ class CmdCb : public BLECharacteristicCallbacks {
     else if (s.startsWith("TSKEY ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 2; }
     else if (s.startsWith("WIFI2 ")) { wifiCfgNew = s.substring(6); wifiCfgPending = 4; }
     else if (s == "WIFIOFF") { wifiCfgPending = 3; }
+    else if (s == "WIFINOW") { wifiCfgPending = 5; }   // v21: kayitli aglari hemen ara
     else if (s.startsWith("QUIET ")) { quietReq = s.substring(6).toInt(); }   // v19
     else if (s.startsWith("KUMVER ")) { int v = s.substring(7).toInt(); if (v > 0 && v < 1000) kumLatest = (uint16_t)v; }   // v20
   }
@@ -492,7 +499,7 @@ void setupBle() {
 }
 
 const char *FW_NAME = "panel";
-const int FW_VER = 20;
+const int FW_VER = 21;
 
 // ---- Gercek saat (v13) ----
 #include <sys/time.h>
@@ -1046,6 +1053,8 @@ void handleWifiCfg() {
     prefs.putString("wssid", ""); prefs.putString("wpass", "");
     prefs.putString("wssid2", ""); prefs.putString("wpass2", "");
     Serial.println("Wi-Fi kapatildi");
+  } else if (k == 5) {
+    Serial.println("Wi-Fi: kayitli aglar hemen araniyor (WIFINOW)");
   }
   wifiRestart = true;
   bleUpdate(true);
@@ -1214,8 +1223,8 @@ void netTask(void *) {
       continue;
     }
 
-    // Bagli degil: tara (once hemen; kopunca ilk 10 dk 1 dk'da bir, sonra 3 dk'da bir)
-    unsigned long every = (wifiState == 3 && now - lostAt > 600000) ? 180000 : 60000;
+    // Bagli degil: tara (once hemen; kopunca ilk 10 dk 30 sn'de bir, sonra 2 dk'da bir) (v21: eskiden 1 dk / 3 dk)
+    unsigned long every = (wifiState == 3 && now - lostAt > 600000) ? 120000 : 30000;
     if (lastScan != 0 && now - lastScan < every) continue;
     lastScan = now;
     int ch = 0; uint8_t bssid[6];
