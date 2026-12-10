@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 52,
+  "ver": 53,
   "file": "fw/kumandac6.bin",
-  "note": "Telefondan (Bluetooth) guncelleme testi icin surum (icerik v51 ile ayni)"
+  "note": "Telefon internet paylasimiyla (modemsiz) guncelleme testi icin surum (icerik v51 ile ayni)"
  }
 }
