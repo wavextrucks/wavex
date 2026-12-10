@@ -1,8 +1,8 @@
 {
  "panel": {
-  "ver": 20,
+  "ver": 21,
   "file": "fw/panel.bin",
-  "note": "Kumandanin yeni surumunu uygulama soyler; kumanda Wi-Fi'dan kendini gunceller"
+  "note": "Uygulamada \"Wi-Fi'a yeniden baglan\" butonu; Wi-Fi koptuktan sonra daha sik arar"
  },
  "kumanda": {
   "ver": 33,
