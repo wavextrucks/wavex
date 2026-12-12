@@ -10,8 +10,8 @@
   "note": "Panel baglantisi uzun menzil (LR) moduna gecti"
  },
  "kumandac6": {
-  "ver": 54,
+  "ver": 55,
   "file": "fw/kumandac6.bin",
-  "note": "Pil yuzdesi olculen kapasiteyle (1950 mAh), sarjda DOLU %100 dogru gelir, PANEL DUYULMUYOR yazisi"
+  "note": "Pil yuzdesi olculen kapasiteyle (1950 mAh), sarj her durumda gorulur, DOLU %100, PANEL DUYULMUYOR"
  }
 }
