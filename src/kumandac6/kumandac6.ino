@@ -10,7 +10,7 @@
 //   4) Panel sinyali guclu iken birden kesilince yazi "PANEL KAPANDI" degil "PANEL DUYULMUYOR" (Gecmis'te
 //      "PANEL SESSIZ"): kumanda panelin kapandigini mi yoksa sinyalin mi koptugunu ayirt edemez (11 Aralik 14:31:
 //      panel acikken bu uyari geldi). Kesin ayrim PCB'de panelin "kapaniyorum" mesajiyla. Alarm davranisi ayni.
-// GUNCELLEME NOTU: Telefon internet paylasimiyla (modemsiz) guncelleme testi icin surum (icerik v51 ile ayni)
+// GUNCELLEME NOTU: Pil yuzdesi olculen kapasiteyle (1950 mAh), sarjda DOLU %100 dogru gelir, PANEL DUYULMUYOR yazisi
 // WAVEX Kumanda C6 v51 = v50 + (10 Aralik): telefondan (Bluetooth) guncelleme durursa kumanda ekraninda 60 sn
 //   "GUNCELLEME DURDU" ve sebebi (iptal / tampon tasti / yazma hatasi / dogrulama / zaman asimi) ile
 //   alinan ve yazilan KB gorunur; hafizaya da yazilir ("otaWhy"). Bluetooth guncellemesi neden yarida kaliyor,
