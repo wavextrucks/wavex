@@ -10,7 +10,13 @@
 //   4) Panel sinyali guclu iken birden kesilince yazi "PANEL KAPANDI" degil "PANEL DUYULMUYOR" (Gecmis'te
 //      "PANEL SESSIZ"): kumanda panelin kapandigini mi yoksa sinyalin mi koptugunu ayirt edemez (11 Aralik 14:31:
 //      panel acikken bu uyari geldi). Kesin ayrim PCB'de panelin "kapaniyorum" mesajiyla. Alarm davranisi ayni.
-// GUNCELLEME NOTU: Pil yuzdesi olculen kapasiteyle (1950 mAh), sarjda DOLU %100 dogru gelir, PANEL DUYULMUYOR yazisi
+// GUNCELLEME NOTU: Pil yuzdesi olculen kapasiteyle (1950 mAh), sarj her durumda gorulur, DOLU %100, PANEL DUYULMUYOR
+// WAVEX Kumanda C6 v55 = v54 + (12 Aralik): pil tamamen bitmisken sarja takilinca kumanda sarji GORMUYORDU
+//   (12 Aralik 15:54: 3,51 V, "Durum: PILDE", %2, halka pil uyarisi). Sebep: bitmis pilde kumanda sarjla birlikte
+//   acildi; gerilim bir anda degil yavas yukseldi, fis takma sicramasi (25 mV) hic gorulmedi. Dinlenen LiFePO4
+//   3,43 V'u gecmez; artik gerilim 10 sn boyunca 3,43 V ustunde kalirsa "SARJDA" sayilir. Fis cekildikten sonraki
+//   10 dk bu kural calismaz (dolu pil cekilince birkac dakika 3,43 V ustunde kalir; 11 Aralik 07:15 kaydi).
+//   Bu durumda Wi-Fi guncellemesi de reddediliyordu (pil %25 alti ve sarj yok sayiliyordu).
 // WAVEX Kumanda C6 v51 = v50 + (10 Aralik): telefondan (Bluetooth) guncelleme durursa kumanda ekraninda 60 sn
 //   "GUNCELLEME DURDU" ve sebebi (iptal / tampon tasti / yazma hatasi / dogrulama / zaman asimi) ile
 //   alinan ve yazilan KB gorunur; hafizaya da yazilir ("otaWhy"). Bluetooth guncellemesi neden yarida kaliyor,
@@ -1285,6 +1291,9 @@ int plugCount = 0, unplugCount = 0;
 bool chgFirstRead = true;
 unsigned long chgScreenUntil = 0;   // takinca 5 sn sarj ekrani
 int emptyCount = 0;                 // 2,95 V alti ust uste okuma (0,5 sn'de bir)
+int chgHiRest = 0;                  // v55: sarj yok sayilirken 3,43 V ustu ust uste okuma
+unsigned long lastUnplugAt = 0;     // v55: son fis cekilme zamani
+const unsigned long KCHG_UNPLUG_HOLD_MS = 600000UL;   // v55: cekildikten sonra 10 dk gerilim kurali yok
 
 void updateChargeByVoltage(unsigned long now) {
   bool usbDirect = kbatMv >= KUSB_DIRECT_MV;
@@ -1298,7 +1307,19 @@ void updateChargeByVoltage(unsigned long now) {
   } else if (!kbatCharging) {
     if (kbatMv - vBase >= KCHG_JUMP_MV) plugCount++;
     else plugCount = 0;
-    if (plugCount >= 2 && !otaActive) {       // fis takildi
+    // v55: yavas yukselen sarj (bitmis pilde sarjla acilinca) -> 10 sn 3,43 V ustu = sarjda
+    if (kbatMv >= KCHG_ON_MV && (lastUnplugAt == 0 || millis() - lastUnplugAt > KCHG_UNPLUG_HOLD_MS)) chgHiRest++;
+    else chgHiRest = 0;
+    if (chgHiRest >= 20 && !otaActive && plugCount < 2) {
+      kbatCharging = true;
+      chgHiRest = 0;
+      chgOffset = KCHG_OFS_DEFAULT;
+      vChgAvg = kbatMv;
+      chgScreenUntil = millis() + 5000;
+      buzStart(1, 90, 0);
+      wake();
+      Serial.printf("SARJ: gerilimden anlasildi (%d mV)\n", kbatMv);
+    } else if (plugCount >= 2 && !otaActive) {       // fis takildi
       kbatCharging = true;
       plugCount = 0;
       chgOffset = constrain((int)(kbatMv - vBase), 20, 300);   // v42: kablo/yay farki
@@ -1320,6 +1341,7 @@ void updateChargeByVoltage(unsigned long now) {
       chgScreenUntil = 0;
       chgDone = false;
       fullSince = 0;
+      lastUnplugAt = millis();          // v55
       buzStart(1, 90, 0);
       Serial.printf("SARJ: fis cekildi (%d mV)\n", kbatMv);
     } else if (unplugCount == 0) {
@@ -1349,6 +1371,7 @@ void updateChargeByVoltage(unsigned long now) {
       kbatCharging = false;
       vBase = kbatMv;
       unplugCount = plugCount = 0;
+      lastUnplugAt = millis();          // v55
       Serial.printf("SARJ: USB cikarildi (%d mV)\n", kbatMv);
       showMsg("USB", "CIKARILDI");
       buzStart(1, 120, 0);
@@ -1612,7 +1635,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 54;
+const int FW_VER = 55;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
