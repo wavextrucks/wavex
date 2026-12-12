@@ -12,6 +12,6 @@
  "kumandac6": {
   "ver": 54,
   "file": "fw/kumandac6.bin",
-  "note": "Telefon internet paylasimiyla (modemsiz) guncelleme testi icin surum (icerik v51 ile ayni)"
+  "note": "Pil yuzdesi olculen kapasiteyle (1950 mAh), sarjda DOLU %100 dogru gelir, PANEL DUYULMUYOR yazisi"
  }
 }
