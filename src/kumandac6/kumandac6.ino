@@ -1,3 +1,15 @@
+// WAVEX Kumanda C6 v54 = v53 + PIL OLCUMUNE GORE DUZELTMELER (12 Aralik; ThingSpeak kaydi 10-12 Aralik):
+//   1) Pil kapasitesi OLCULDU: tam doludan (11 Aralik 14:30) kendiliginden kapanmaya (12 Aralik ~09:08) 18,6 saat,
+//      ortalama ~104 mA (INA219) -> kullanilabilir ~1950 mAh. Eski varsayim 3800 mAh'ti; pil biterken ekran %43
+//      gosteriyordu. CAP_MAH = 1950.
+//   2) DOLU kurali: sarjda gerilim 3,55 V ve ustunde 40 dk kalirsa DOLU. Telsiz gonderimlerindeki anlik dususler
+//      (~70 mV, tek okuma) artik sayaci sifirlamaz; sayac ancak gerilim 2 dk boyunca hic esige cikmazsa sifirlanir.
+//      (11 Aralik: kural hic tutmadi, ekran %95'te kaldi.) TP5000'in kendi "doldu" ucu kumanda acikken gelmez
+//      (kumandanin ~105 mA'i kartin bitirme akimina esit) -> DOLU yalniz gerilimle anlasilir.
+//   3) Sarj akimi tahmini CHG_MA 900 mA (olcum: bostan 3,56 V'a ~2,4 saat).
+//   4) Panel sinyali guclu iken birden kesilince yazi "PANEL KAPANDI" degil "PANEL DUYULMUYOR" (Gecmis'te
+//      "PANEL SESSIZ"): kumanda panelin kapandigini mi yoksa sinyalin mi koptugunu ayirt edemez (11 Aralik 14:31:
+//      panel acikken bu uyari geldi). Kesin ayrim PCB'de panelin "kapaniyorum" mesajiyla. Alarm davranisi ayni.
 // GUNCELLEME NOTU: Telefon internet paylasimiyla (modemsiz) guncelleme testi icin surum (icerik v51 ile ayni)
 // WAVEX Kumanda C6 v51 = v50 + (10 Aralik): telefondan (Bluetooth) guncelleme durursa kumanda ekraninda 60 sn
 //   "GUNCELLEME DURDU" ve sebebi (iptal / tampon tasti / yazma hatasi / dogrulama / zaman asimi) ile
@@ -468,8 +480,8 @@ const unsigned long HELLO_MS = 3000;
 const int STRONG_RSSI = -80;      // kopmadan once ortalama sinyal bundan gucluyse "PANEL KAPANDI"
 
 // Kumandanin kendi pili (2x LiFePO4 paralel, INA219 ile olculur)
-const float CAP_MAH = 3800.0f;                  // 2x2000 mAh, kullanilabilir ~3800 mAh
-const float CHG_MA = 1000.0f;                   // TP5000 sarj akimi (pil testinde olculup duzeltilecek)
+const float CAP_MAH = 1950.0f;                  // v54: OLCULDU (11-12 Aralik, tam dolu -> kapanma ~1950 mAh)
+const float CHG_MA = 900.0f;                    // v54: TP5000 sarj akimi (olcum: bostan 3,56 V'a ~2,4 saat)
 const float R_SHUNT = 0.1f;                     // INA219 modulundeki sont (R100)
 const unsigned long INA_READ_MS = 500;          // yarim saniyede bir akim olc
 const unsigned long KBAT_LOG_MS = 5000;         // seri ekrana 5 sn'de bir yaz
@@ -748,7 +760,7 @@ void markRead(uint8_t type) {   // bu turdeki en yeni okunmamis olayi okundu say
 void evText(uint8_t t, const char *&l1, const char *&l2, const char *&sh) {
   switch (t) {
     case EV_ALARM:      l1 = "ALARM";        l2 = "ISIN KESILDI";       sh = "ALARM"; break;
-    case EV_PANEL_OFF:  l1 = "PANEL";        l2 = "KAPANDI";            sh = "PANEL KAPANDI"; break;
+    case EV_PANEL_OFF:  l1 = "PANEL";        l2 = "DUYULMUYOR";         sh = "PANEL SESSIZ"; break;
     case EV_RANGE:      l1 = "MENZIL";       l2 = "DISI";               sh = "MENZIL DISI"; break;
     case EV_LINK_BACK:  l1 = "BAGLANTI";     l2 = "GERI GELDI";         sh = "BAGLANTI GELDI"; break;
     case EV_BAT_LOW:    l1 = "KUMANDA PILI"; l2 = "%10 ALTINDA";        sh = "PIL %10 ALTI"; break;
@@ -1148,7 +1160,7 @@ void handleLink() {
     linkWarnN = 1;
     lostKind = quiet ? 3 : ((rssiAvg > STRONG_RSSI) ? 1 : 2);
     Serial.printf("Panel ile baglanti YOK: %s (son ort. sinyal %d dBm)\n",
-                  lostKind == 3 ? "GUNCELLEME (sessiz)" : lostKind == 1 ? "PANEL KAPANDI" : "MENZIL DISI", (int)rssiAvg);
+                  lostKind == 3 ? "GUNCELLEME (sessiz)" : lostKind == 1 ? "PANEL DUYULMUYOR" : "MENZIL DISI", (int)rssiAvg);
     if (lostKind != 3) addEvent(lostKind == 1 ? EV_PANEL_OFF : EV_RANGE, true);
     if (lostKind == 3) {
       // guncelleme sirasinda kopma beklenir: ses yok
@@ -1250,9 +1262,11 @@ void readChargeState() {
 // TP5000'in CHRG/STDBY uclari bagli degil ve modul 4,2 V ayarinda (LiFePO4 icin 3,6 V olmaliydi), kendi durmaz.
 // Kumanda ACIKKEN pil gerilimi izlenir; dolunca kullanici USB'yi elle cikarir.
 const int KCHG_ON_MV = 3430;        // dinlenen LiFePO4 bunu gecmez: ustu = USB'den sarj oluyor
-const int KFULL_MV = 3560;          // v48: sarjda olculen bu degerin ustunde ...
+const int KFULL_MV = 3550;          // v54: sarjda olculen bu degerin ustunde ... (olculen tavan 3565-3580 mV)
 const unsigned long KFULL_MS = 2400000UL;   // v48: ... 40 dk kalirsa pil DOLU
 unsigned long fullSince = 0;        // v48
+unsigned long fullHiAt = 0;         // v54: esigin ustundeki son okuma
+const unsigned long KFULL_GAP_MS = 120000UL;   // v54: 2 dk hic esige cikmazsa sayac sifirlanir
 bool chgDone = false;               // v48: bu sarjda dolu oldu
 const int KCHG_ABS_MAX_MV = 3800;   // v42: olculen bu degerde her durumda uyari (guvenlik siniri)
 const int KCHG_OFS_DEFAULT = 150;   // v42: fark bilinmiyorsa (sarjda acildi) varsayilan kablo/yay farki
@@ -1348,8 +1362,9 @@ void updateChargeByVoltage(unsigned long now) {
 
 // v48: DOLU tespiti (sarjda 3,56 V ustu 40 dk = sabit gerilim evresinin sonu)
 void updateFull(unsigned long now) {
-  if (!kbatCharging || chgStop) { fullSince = 0; kbatFull = false; return; }
+  if (!kbatCharging || chgStop) { fullSince = 0; fullHiAt = 0; kbatFull = false; return; }
   if (kbatMv >= KFULL_MV) {
+    fullHiAt = now;
     if (fullSince == 0) fullSince = now;
     if (!chgDone && now - fullSince >= KFULL_MS) {
       chgDone = true;
@@ -1358,8 +1373,8 @@ void updateFull(unsigned long now) {
       addEvent(EV_CHG_FULL, false);
       Serial.printf("SARJ DOLDU (%d mV, %lu dk)\n", kbatMv, (now - fullSince) / 60000UL);
     }
-  } else if (!chgDone) {
-    fullSince = 0;
+  } else if (!chgDone && fullSince != 0 && now - fullHiAt > KFULL_GAP_MS) {
+    fullSince = 0;                  // v54: yalniz uzun dusus sifirlar (telsiz anlik dususu degil)
   }
   kbatFull = chgDone;
 }
@@ -1597,7 +1612,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 53;
+const int FW_VER = 54;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -2096,7 +2111,7 @@ void drawAlarm() {
   oled.fillRect(0, 0, 128, 64, SSD1306_WHITE);
   oled.setTextColor(SSD1306_BLACK);
   centerText("ALARM", 4, 3);
-  centerText(alarmKind == 0 ? "ISIN KESILDI" : "PANEL KAPANDI", 32, 1);
+  centerText(alarmKind == 0 ? "ISIN KESILDI" : "PANEL DUYULMUYOR", 32, 1);
   unsigned long s = (millis() - alarmAt) / 1000;
   if (s < 60) snprintf(buf, sizeof(buf), "%lu sn once", s);
   else snprintf(buf, sizeof(buf), "%lu dk once", s / 60);
@@ -2119,8 +2134,8 @@ void drawLinkLost() {
     centerText("Bekleyin", 44, 1);
   } else if (lostKind == 1) {
     centerText("PANEL", 2, 2);
-    centerText("KAPANDI", 20, 2);
-    centerText("Guc ya da sabotaj?", 40, 1);
+    centerText("DUYULMUYOR", 20, 2);
+    centerText("Kapandi ya da sinyal?", 40, 1);
   } else {
     centerText("MENZIL", 2, 2);
     centerText("DISI", 20, 2);
