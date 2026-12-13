@@ -1,3 +1,17 @@
+// GUNCELLEME NOTU: Sarjda DOLU %100 artik gelir; kumanda modeme kanalini bilerek baglanir, olmazsa sebebini yazar
+// WAVEX Kumanda C6 v56 = v55 + (13 Aralik; olcum: ThingSpeak 10-12 Aralik):
+//   1) DOLU GELMIYORDU: 12 Aralik v55 ile kumanda 80 dk sarjda kaldi, gerilim 3,565-3,570 V'ta durdu (pil dolu) ama
+//      DOLU hic gelmedi, yuzde %95'te kaldi. Gerilim birkac dakikada bir 1-4 dk boyunca 3,50-3,54 V'a iniyor
+//      (sarj karti dolu pilde kesip yeniden basliyor). Yazilim bu inisleri "fis cekildi" sayip 40 dk sayacini
+//      her seferinde sifirliyordu. Artik sabit gerilim evresinde (ortalama 3,50 V ustu) dusus once "supheli"
+//      sayilir: 5 dk icinde gerilim geri gelirse fis cekilmemistir, sarj ve sayac surer (bip yok). 5 dk geri
+//      gelmezse fis cekildi sayilir (yuzde dusus anindaki degere doner). DOLU esigi 3,54 V; sayac ancak 6 dk hic
+//      esige cikilmazsa sifirlanir. Pil sayfasinda sarjdayken "Dolu sayaci xx/40dk" ve dusus sayisi gorunur.
+//   2) EV MODEMINDEN GUNCELLEME: 10 Aralik'taki basarili ev guncellemelerinde modem kanal 1'deydi; 12 Aralik'ta
+//      12-13. kanallardaydi ve guncelleme olmadi. Kumanda artik modeme panelin kanalini vererek baglanir (panel gibi);
+//      olmazsa bir kez de tam taramayla dener.
+//   3) Wi-Fi guncellemesi olmazsa SEBEP ekranda 60 sn yazar (AG YOK / SIFRE-EL SIKISMA / KOPTU / ZAMAN ASIMI /
+//      INDIRME hata kodu, kanal, sinyal dBm), hafizaya yazilir ve Gecmis'e "WIFI GUNC YOK" eklenir.
 // WAVEX Kumanda C6 v54 = v53 + PIL OLCUMUNE GORE DUZELTMELER (12 Aralik; ThingSpeak kaydi 10-12 Aralik):
 //   1) Pil kapasitesi OLCULDU: tam doludan (11 Aralik 14:30) kendiliginden kapanmaya (12 Aralik ~09:08) 18,6 saat,
 //      ortalama ~104 mA (INA219) -> kullanilabilir ~1950 mAh. Eski varsayim 3800 mAh'ti; pil biterken ekran %43
@@ -10,7 +24,7 @@
 //   4) Panel sinyali guclu iken birden kesilince yazi "PANEL KAPANDI" degil "PANEL DUYULMUYOR" (Gecmis'te
 //      "PANEL SESSIZ"): kumanda panelin kapandigini mi yoksa sinyalin mi koptugunu ayirt edemez (11 Aralik 14:31:
 //      panel acikken bu uyari geldi). Kesin ayrim PCB'de panelin "kapaniyorum" mesajiyla. Alarm davranisi ayni.
-// GUNCELLEME NOTU: Pil yuzdesi olculen kapasiteyle (1950 mAh), sarj her durumda gorulur, DOLU %100, PANEL DUYULMUYOR
+// (v55 notu:) Pil yuzdesi olculen kapasiteyle (1950 mAh), sarj her durumda gorulur, DOLU %100, PANEL DUYULMUYOR
 // WAVEX Kumanda C6 v55 = v54 + (12 Aralik): pil tamamen bitmisken sarja takilinca kumanda sarji GORMUYORDU
 //   (12 Aralik 15:54: 3,51 V, "Durum: PILDE", %2, halka pil uyarisi). Sebep: bitmis pilde kumanda sarjla birlikte
 //   acildi; gerilim bir anda degil yavas yukseldi, fis takma sicramasi (25 mV) hic gorulmedi. Dinlenen LiFePO4
@@ -638,7 +652,8 @@ void wake() {
 // ---- Olay gecmisi (bipli her olay) ----
 enum { EV_ALARM = 1, EV_PANEL_OFF, EV_RANGE, EV_LINK_BACK, EV_BAT_LOW, EV_BAT_CRIT, EV_ARMED, EV_ARMED_WEAK,
        EV_DISARMED, EV_ARM_FAIL, EV_NO_REPLY, EV_UPD_FAIL, EV_REMOTE_ON, EV_REMOTE_OFF,
-       EV_RST_POWER, EV_RST_BROWNOUT, EV_RST_PANIC, EV_RST_WDT, EV_RST_SW, EV_RST_OTHER, EV_CHG_FULL };
+       EV_RST_POWER, EV_RST_BROWNOUT, EV_RST_PANIC, EV_RST_WDT, EV_RST_SW, EV_RST_OTHER, EV_CHG_FULL,
+       EV_WUPD_FAIL };   // v56: sona eklendi (kayitli gecmis bozulmaz)
 struct Ev { uint8_t type; uint8_t count; bool unread; uint8_t prev; unsigned long at, last; uint32_t ep; };   // prev=1: onceki acilistan; ep: gercek zaman (UTC, 0 = bilinmiyor)
 const int EV_N = 20;
 const unsigned long EV_MERGE_MS = 1800000UL;   // ayni olay 30 dk icinde tekrarlarsa tek satir (x2, x3...)
@@ -786,6 +801,7 @@ void evText(uint8_t t, const char *&l1, const char *&l2, const char *&sh) {
     case EV_RST_WDT:      l1 = "YENIDEN";  l2 = "BASLADI: DONMA";        sh = "RST:DONMA"; break;
     case EV_RST_OTHER:    l1 = "YENIDEN";  l2 = "BASLADI: SEBEP ?";      sh = "RST:DIGER"; break;
     case EV_CHG_FULL:     l1 = "SARJ";     l2 = "DOLDU";                 sh = "SARJ DOLDU"; break;
+    case EV_WUPD_FAIL:    l1 = "GUNCELLEME"; l2 = "SONRA (WI-FI)";       sh = "WIFI GUNC YOK"; break;   // v56
     default:            l1 = "OLAY";         l2 = "";                   sh = "OLAY"; break;
   }
 }
@@ -1268,11 +1284,11 @@ void readChargeState() {
 // TP5000'in CHRG/STDBY uclari bagli degil ve modul 4,2 V ayarinda (LiFePO4 icin 3,6 V olmaliydi), kendi durmaz.
 // Kumanda ACIKKEN pil gerilimi izlenir; dolunca kullanici USB'yi elle cikarir.
 const int KCHG_ON_MV = 3430;        // dinlenen LiFePO4 bunu gecmez: ustu = USB'den sarj oluyor
-const int KFULL_MV = 3550;          // v54: sarjda olculen bu degerin ustunde ... (olculen tavan 3565-3580 mV)
+const int KFULL_MV = 3540;          // v56: sarjda olculen bu degerin ustunde ... (tavan 3565-3580 mV, inisler 3535-3540)
 const unsigned long KFULL_MS = 2400000UL;   // v48: ... 40 dk kalirsa pil DOLU
 unsigned long fullSince = 0;        // v48
 unsigned long fullHiAt = 0;         // v54: esigin ustundeki son okuma
-const unsigned long KFULL_GAP_MS = 120000UL;   // v54: 2 dk hic esige cikmazsa sayac sifirlanir
+const unsigned long KFULL_GAP_MS = 360000UL;   // v56: 6 dk hic esige cikmazsa sayac sifirlanir (inisler 1-4 dk)
 bool chgDone = false;               // v48: bu sarjda dolu oldu
 const int KCHG_ABS_MAX_MV = 3800;   // v42: olculen bu degerde her durumda uyari (guvenlik siniri)
 const int KCHG_OFS_DEFAULT = 150;   // v42: fark bilinmiyorsa (sarjda acildi) varsayilan kablo/yay farki
@@ -1294,6 +1310,26 @@ int emptyCount = 0;                 // 2,95 V alti ust uste okuma (0,5 sn'de bir
 int chgHiRest = 0;                  // v55: sarj yok sayilirken 3,43 V ustu ust uste okuma
 unsigned long lastUnplugAt = 0;     // v55: son fis cekilme zamani
 const unsigned long KCHG_UNPLUG_HOLD_MS = 600000UL;   // v55: cekildikten sonra 10 dk gerilim kurali yok
+// v56: sabit gerilim evresinde dusus once supheli: sarj karti dolu pilde kesip yeniden baslar (12 Aralik kaydi)
+const int KCV_MV = 3500;            // ortalama bunun ustundeyse sabit gerilim evresi
+const unsigned long KSUSPECT_MS = 300000UL;   // 5 dk geri gelmezse fis cekildi
+unsigned long suspectAt = 0;        // dusus ani (0 = yok)
+float suspectSoc = -1;              // dusus anindaki yuzde
+int dipCount = 0;                   // bu sarjda gecen dusus sayisi
+
+void chargeUnplugged(unsigned long at) {
+  kbatCharging = false;
+  unplugCount = 0;
+  vBase = kbatMv;
+  chgScreenUntil = 0;
+  chgDone = false;
+  fullSince = 0;
+  suspectAt = 0;
+  dipCount = 0;
+  lastUnplugAt = at;               // v55
+  buzStart(1, 90, 0);
+  Serial.printf("SARJ: fis cekildi (%d mV)\n", kbatMv);
+}
 
 void updateChargeByVoltage(unsigned long now) {
   bool usbDirect = kbatMv >= KUSB_DIRECT_MV;
@@ -1334,16 +1370,22 @@ void updateChargeByVoltage(unsigned long now) {
   } else if (!chgStop) {
     if (vChgAvg - kbatMv >= KCHG_JUMP_MV) unplugCount++;
     else unplugCount = 0;
-    if (unplugCount >= 2 && !otaActive) {     // fis cekildi
-      kbatCharging = false;
-      unplugCount = 0;
-      vBase = kbatMv;
-      chgScreenUntil = 0;
-      chgDone = false;
-      fullSince = 0;
-      lastUnplugAt = millis();          // v55
-      buzStart(1, 90, 0);
-      Serial.printf("SARJ: fis cekildi (%d mV)\n", kbatMv);
+    if (suspectAt) {                            // v56: supheli dusus izleniyor
+      if (kbatMv >= vChgAvg - KCHG_JUMP_MV) {   // gerilim geri geldi: fis takili, sarj karti kesip basladi
+        suspectAt = 0;
+        unplugCount = 0;
+        if (dipCount < 999) dipCount++;
+        Serial.printf("SARJ: dusus gecti, fis takili (%d mV, dusus %d)\n", kbatMv, dipCount);
+      } else if (millis() - suspectAt >= KSUSPECT_MS) {   // 5 dk geri gelmedi: fis cekildi
+        if (!chgDone && suspectSoc >= 0) socPct = suspectSoc;
+        chargeUnplugged(suspectAt);
+      }
+    } else if (unplugCount >= 2 && !otaActive && vChgAvg >= KCV_MV) {   // v56: sabit gerilimde dusus -> supheli
+      suspectAt = millis();
+      suspectSoc = socPct;
+      Serial.printf("SARJ: dusus (%d mV, ortalama %.0f): 5 dk izleniyor\n", kbatMv, vChgAvg);
+    } else if (unplugCount >= 2 && !otaActive) {     // fis cekildi
+      chargeUnplugged(millis());
     } else if (unplugCount == 0) {
       vChgAvg = vChgAvg * 0.9f + kbatMv * 0.1f;
     }
@@ -1372,6 +1414,7 @@ void updateChargeByVoltage(unsigned long now) {
       vBase = kbatMv;
       unplugCount = plugCount = 0;
       lastUnplugAt = millis();          // v55
+      suspectAt = 0;                    // v56
       Serial.printf("SARJ: USB cikarildi (%d mV)\n", kbatMv);
       showMsg("USB", "CIKARILDI");
       buzStart(1, 120, 0);
@@ -1635,7 +1678,7 @@ void handleRing() {
 }
 
 const char *FW_NAME = "kumandac6";
-const int FW_VER = 55;
+const int FW_VER = 56;
 bool otaBlocked() { return false; }
 
 // ================= KABLOSUZ GUNCELLEME (OTA, Bluetooth) =================
@@ -2059,6 +2102,10 @@ void drawBattery() {
     int h = (int)(socPct / 100.0f * CAP_MAH / kbatMaAvg);
     snprintf(buf, sizeof(buf), "Kalan: ~%d sa", h);
     oled.print(buf);
+  } else if (kbatCharging && !kbatFull) {   // v56: DOLU sayaci ve gecen dusus sayisi
+    int m = fullSince ? (int)((millis() - fullSince) / 60000UL) : 0;
+    snprintf(buf, sizeof(buf), "Dolu %d/40dk d%d", m, dipCount);
+    oled.print(buf);
   }
   pageDots();
 }
@@ -2356,20 +2403,43 @@ void wupdProgress(int cur, int total) {
   }
 }
 
+// v56: baglanti kopma sebebi (ESP-IDF kodu: 201 ag bulunamadi, 15/204 el sikisma, 2/202 kimlik, 200 isaret kayip...)
+volatile uint8_t wDiscReason = 0;
+void onWifiDisc(WiFiEvent_t e, WiFiEventInfo_t info) { wDiscReason = info.wifi_sta_disconnected.reason; }
+
+// v56: verilen kanalda (0 = butun kanallar) baglanmayi dener
+bool wifiTry(const String &ss, const String &pw, int ch, unsigned long ms) {
+  wDiscReason = 0;
+  WiFi.begin(ss.c_str(), pw.c_str(), ch);
+  unsigned long t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < ms) delay(200);
+  bool ok = WiFi.status() == WL_CONNECTED;
+  Serial.printf("Wi-Fi denemesi kanal %d: %s (%lu ms, sebep %u)\n", ch, ok ? "BAGLANDI" : "olmadi", millis() - t0, wDiscReason);
+  return ok;
+}
+
 void doWifiUpdate() {
   String t = String(wcfgTxt);
   int tab = t.indexOf('\t');
   if (tab < 0) return;
   String ss = t.substring(0, tab), pw = t.substring(tab + 1);
-  Serial.printf("Wi-Fi'dan guncelleme: v%d -> v%u, ag %s\n", FW_VER, fwvVer, ss.c_str());
+  int ch = curCh;              // v56: panel modemin kanalinda; kumanda da o kanalda
+  Serial.printf("Wi-Fi'dan guncelleme: v%d -> v%u, ag %s, kanal %d\n", FW_VER, fwvVer, ss.c_str(), ch);
   radioPause();
   otaActive = true;            // ekran "GUNCELLENIYOR", bip/uyari yok
   otaSize = 1; otaWritten = 0;
   wupdProgress(0, 1);
-  WiFi.begin(ss.c_str(), pw.c_str());
-  unsigned long t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(200);
-  if (WiFi.status() == WL_CONNECTED) {
+  wifi_event_id_t evId = WiFi.onEvent(onWifiDisc, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  String why = "", where = "";   // v56: sebep / kanal ve sinyal
+  bool ok = wifiTry(ss, pw, ch, 15000);
+  uint8_t r1 = wDiscReason;
+  if (!ok) {                   // kanal ipucuyla olmadiysa bir kez de tam taramayla
+    WiFi.disconnect(false, false);
+    delay(200);
+    ok = wifiTry(ss, pw, 0, 15000);
+  }
+  if (ok) {
+    int rs = WiFi.RSSI();
     WiFiClientSecure c;
     c.setInsecure();
     httpUpdate.rebootOnUpdate(false);
@@ -2382,15 +2452,38 @@ void doWifiUpdate() {
       ESP.restart();
     }
     Serial.printf("Wi-Fi guncellemesi olmadi: %s\n", httpUpdate.getLastErrorString().c_str());
+    why = "INDIRME " + String(httpUpdate.getLastError());
+    where = "k" + String(WiFi.channel()) + " " + String(rs) + "dBm";
   } else {
+    uint8_t r = wDiscReason ? wDiscReason : r1;
+    // agi tek kanalda ara: gercekten yayinda mi, sinyali ne
+    WiFi.disconnect(false, false);
+    delay(200);
+    int n = WiFi.scanNetworks(false, false, false, 300);
+    int fr = 0, fc = 0;
+    for (int i = 0; i < n; i++) if (WiFi.SSID(i) == ss && (fr == 0 || WiFi.RSSI(i) > fr)) { fr = WiFi.RSSI(i); fc = WiFi.channel(i); }
+    WiFi.scanDelete();
+    if (r == 201 || (fr == 0 && r == 0)) why = "AG YOK";
+    else if (r == 2 || r == 15 || r == 202 || r == 203 || r == 204 || r == 205) why = "SIFRE/EL " + String(r);
+    else if (r) why = "KOPTU " + String(r);
+    else why = "ZAMAN ASIMI";
+    where = "k" + String(ch);
+    if (fr) where += " ag k" + String(fc) + " " + String(fr) + "dBm";
+    else where += " ag gorulmedi";
     Serial.println("Wi-Fi'a baglanamadi");
   }
+  WiFi.removeEvent(evId);
   WiFi.disconnect(false, false);
   delay(100);
   setRadioCh(savedCh);
   otaActive = false;
   radioResume();
-  showMsg("GUNCELLEME", "SONRA");
+  Serial.printf("Wi-Fi guncelleme sebebi: %s %s\n", why.c_str(), where.c_str());
+  prefs.putString("wwhy", why + " " + where);   // v56: son sebep hafizada
+  addEvent(EV_WUPD_FAIL, false);
+  why = "GUNC: " + why;
+  showMsg(why.c_str(), where.c_str());
+  msgUntil = millis() + 60000UL;  // v56: sebep 60 sn ekranda
 }
 
 void handleWifiUpdate() {
